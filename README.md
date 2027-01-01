@@ -43,7 +43,16 @@ Rien n'est envoyé, sauf le texte d'une recherche que tu demandes (à Google). L
 
 ## Limites
 Les ordres sont des phrases prévues à l'avance (pas encore d'IA).
-Les rappels sont perdus si tu quittes.
+Les rappels sont sauvegardés et reviennent au redémarrage.
+
+## Nouveautés
+- `météo à Rouen` (seul le nom de la ville est envoyé, à Open-Meteo).
+- `combien font 12 fois 7`, `quelle heure est-il`, `minuteur 5 minutes`.
+- `monte le son`, `mets en pause`, `musique suivante`.
+- `capture d'écran` : dans Images/Luxion, uniquement quand tu le demandes.
+- `tableau de bord`, `bilan semaine`.
+- `mode travail` : routines définies dans `config.json`.
+- Le rappel de pause et le bilan ignorent les moments où tu es absent.
 
 ## Rappels et fichiers
 - `rappelle-moi de boire dans 10 min`, `dans 1h30`, `à 18h30`, `demain à 9h`. Les rappels sont sauvegardés.

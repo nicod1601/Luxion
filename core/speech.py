@@ -25,6 +25,14 @@ def clean(text: str) -> str:
     return " ".join(text.lower().replace("-", " ").split())
 
 
+def words_to_digits(text: str) -> str:
+    """« douze fois sept » -> « 12 fois 7 »."""
+    words = "|".join(sorted((w for w in NUMBERS if w not in ("un", "une")), key=len, reverse=True))
+    text = re.sub(rf"(?<![\w-])({words})(?![\w-])", lambda m: str(NUMBERS[m[1]]), text)
+    return re.sub(r"(?<![\w-])une?(?= (?:plus|moins|fois)\b)|(?<=plus )une?\b|(?<=moins )une?\b|(?<=fois )une?\b",
+                  "1", text)
+
+
 def normalize(text: str) -> str:
     text = text.lower().replace("-", " ").strip()
 

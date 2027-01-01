@@ -6,29 +6,39 @@ import sys
 import time
 from datetime import datetime, timedelta
 
-from PySide6.QtCore import QProcess, QTimer
-from PySide6.QtGui import QCursor
+from PySide6.QtCore import QProcess, QStandardPaths, QTimer
+from PySide6.QtGui import QCursor, QGuiApplication
 
 from core.aide import suggest
 from core.commands import parse
 from core.config import DATA_DIR, ROOT
-from core.speech import SLEEP, STOP, clean, find_wake, normalize
-from services import actions, apps, autostart, files, reminders, selfupdate, updates
+from core.speech import SLEEP, STOP, clean, find_wake, normalize, words_to_digits
+from services import actions, apps, autostart, calc, files, media, reminders, selfupdate, updates
 from services.activity import ActivityTracker
 from services.notes import Notes
+from services.presence import BreakWatch, idle_seconds
 from services.voice import Listener, Speaker
+from services.weather import Weather
 from ui.cleanup import Cleanup
 from ui.command_bar import CommandBar
 from ui.panel import Panel
 from ui.robot import Robot
 from ui.tray import Tray
 
+# Ce qu'une routine a le droit de faire : rien qui supprime ou installe
+ROUTINE_ACTIONS = {"ouvrir", "chercher", "aller", "balade", "rester", "venir", "concentration",
+                   "meteo", "heure", "date", "plus_fort", "moins_fort", "muet", "lecture"}
+
+
 class Controller:
     def __init__(self, app, config):
         self.app = app
         self.config = config
         self.robot = Robot(config["taille"], config["vitesse"])
-        self.panel = Panel(config["nom"])
+        self.tracker = ActivityTracker()
+        self.panel = Panel(config["nom"], self.tracker)
+        self.weather = Weather()
+        self.weather.done.connect(self.say)
         self.bar = CommandBar(config["nom"])  # saisie rapide (clic droit)
         self.search_until = 0.0  # il attend le texte d'une recherche
         self.apps = apps.scan()
@@ -55,7 +65,6 @@ class Controller:
         self.cleanup = Cleanup()
         self.cleanup.finished.connect(self.cleaned)
         self.cleanup.ok.clicked.connect(lambda: self.robot.set_state("efface"))
-        self.tracker = ActivityTracker()
 
         self.robot.clicked.connect(self.on_click)
         self.robot.right_clicked.connect(lambda: self.bar.open_near(self.robot))
@@ -80,10 +89,8 @@ class Controller:
         self.tray.quit.connect(app.quit)
 
         self.watch_timer = QTimer(interval=5000, timeout=self.tracker.sample)
-        minutes = max(1, int(config["rappel_pause_minutes"]))
-        self.break_timer = QTimer(
-            interval=minutes * 60_000,
-            timeout=lambda: self.say("Ça fait un moment. Petite pause ?"))
+        self.breaks = BreakWatch(int(config["rappel_pause_minutes"]))
+        self.break_timer = QTimer(interval=60_000, timeout=self.check_break)
 
     def start(self):
         self.robot.show()
@@ -95,6 +102,10 @@ class Controller:
         QTimer.singleShot(15_000, lambda: self.self_updater.start(False, asked=False))
         if self.config["ecoute"]:
             self.listener.start()
+
+    def check_break(self):
+        if self.breaks.tick(idle_seconds()):
+            self.say("Ça fait un moment. Petite pause ?")
 
     def set_watch(self, enabled: bool):
         self.tray.set_watch_checked(enabled)
@@ -298,6 +309,43 @@ class Controller:
         self.rest()
         self.say(report)
 
+    def routine(self, name: str):
+        routines = {clean(k): v for k, v in self.config["routines"].items()}
+        orders = routines.get(clean(name))
+        if not orders:
+            self.say("Routine inconnue. Disponibles : " + (", ".join(routines) or "aucune"))
+            return
+        skipped = []
+        for order in orders:
+            if parse(order).action in ROUTINE_ACTIONS:
+                self.execute(order)
+            else:
+                skipped.append(order)
+        self.say(f"Mode {name} activé." + (f" Ignoré : {', '.join(skipped)}." if skipped else ""))
+
+    def capture(self):
+        """Seulement sur demande ; Luxion se cache le temps de la photo."""
+        screen = self.robot.screen() or QGuiApplication.primaryScreen()
+        hidden = [w for w in (self.robot, self.robot.bubble, self.panel) if w.isVisible()]
+        for widget in hidden:
+            widget.hide()
+
+        def shoot():
+            pictures = QStandardPaths.writableLocation(QStandardPaths.PicturesLocation)
+            folder = os.path.join(pictures, "Luxion")
+            path = os.path.join(folder, f"capture-{datetime.now():%Y%m%d-%H%M%S}.png")
+            try:
+                os.makedirs(folder, exist_ok=True)
+                saved = screen.grabWindow(0).save(path)
+            except OSError:
+                saved = False
+            for widget in hidden:
+                widget.show()
+            self.say("Capture enregistrée dans Images, dossier Luxion." if saved
+                     else "La capture a échoué.")
+
+        QTimer.singleShot(300, shoot)
+
     def ring(self):
         for message in self.reminders.pop_due():
             self.wake_up()
@@ -417,6 +465,41 @@ class Controller:
                 ctypes.windll.user32.LockWorkStation()
             except (AttributeError, OSError):
                 self.say("Impossible de verrouiller.")
+        elif cmd.action == "heure":
+            self.say(f"Il est {datetime.now():%H:%M}.")
+        elif cmd.action == "date":
+            days = "lundi mardi mercredi jeudi vendredi samedi dimanche".split()
+            now = datetime.now()
+            self.say(f"Nous sommes {days[now.weekday()]}, le {now:%d/%m/%Y}.")
+        elif cmd.action == "meteo":
+            city = cmd.arg.strip("| ") or self.config["ville"]
+            if city:
+                self.robot.set_state("pense")
+                self.weather.ask(city)
+            else:
+                self.say("Quelle ville ? Dis « météo à … » ou remplis « ville » dans config.json.")
+        elif cmd.action == "calcul":
+            self.say(calc.compute(cmd.arg))
+        elif cmd.action in media.KEYS:
+            if not media.press(cmd.action):
+                self.say("Je ne peux pas contrôler le son ici.")
+        elif cmd.action == "capture":
+            self.capture()
+        elif cmd.action == "minuteur":
+            value = words_to_digits(cmd.arg)
+            if value.isdigit() and 0 < int(value) <= 1440:
+                self.reminders.add(datetime.now() + timedelta(minutes=int(value)),
+                                   "le minuteur est terminé !")
+                self.say(f"Minuteur de {value} min lancé.")
+            else:
+                self.say("Donne une durée, par exemple : minuteur 5 minutes.")
+        elif cmd.action == "tableau":
+            self.open_panel()
+            self.panel.show_dashboard()
+        elif cmd.action == "bilan_semaine":
+            self.say(self.tracker.summary(days=7))
+        elif cmd.action == "routine":
+            self.routine(cmd.arg)
         elif cmd.action == "bilan":
             self.say(self.tracker.summary())
         elif cmd.action == "etat":

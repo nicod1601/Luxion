@@ -7,5 +7,10 @@
   "voix": true,
   "ecoute": true,
   "alias": {},
-  "diagnostic": true
+  "diagnostic": true,
+  "ville": "",
+  "routines": {
+    "travail": ["ouvre vscode", "ouvre discord", "concentration 50"],
+    "détente": ["ouvre youtube.com", "va à gauche"]
+  }
 }

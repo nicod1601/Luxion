@@ -1,8 +1,9 @@
 """Temps passé par application, gardé en local (aucune frappe, aucune capture)."""
 import json
-from datetime import date
+from datetime import date, timedelta
 
 from core.config import DATA_DIR
+from services.presence import idle_seconds
 
 try:
     import psutil
@@ -26,25 +27,36 @@ def active_app():
 class ActivityTracker:
     STEP = 5  # secondes
 
-    def _file(self):
-        return DATA_DIR / f"activite-{date.today()}.json"
+    def _file(self, day=None):
+        return DATA_DIR / f"activite-{day or date.today()}.json"
 
-    def _load(self) -> dict:
+    def _load(self, day=None) -> dict:
         try:
-            return json.loads(self._file().read_text(encoding="utf-8"))
+            return json.loads(self._file(day).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
 
     def sample(self):
+        if idle_seconds() >= 180:  # absent : ce temps ne compte pas
+            return
         app = active_app()
         if app:
             data = self._load()
             data[app] = data.get(app, 0) + self.STEP
             self._file().write_text(json.dumps(data), encoding="utf-8")
 
-    def summary(self) -> str:
-        data = self._load()
-        if not data:
-            return "Je n'ai encore rien observé aujourd'hui."
-        top = sorted(data.items(), key=lambda kv: -kv[1])[:5]
-        return "Aujourd'hui :\n" + "\n".join(f"{n} : {s // 60} min" for n, s in top)
+    def top(self, days: int = 1, count: int = 5) -> list:
+        """(application, secondes) sur les derniers jours, les plus utilisées d'abord."""
+        total = {}
+        for back in range(days):
+            day = date.today() - timedelta(days=back)
+            for app, seconds in self._load(day).items():
+                total[app] = total.get(app, 0) + seconds
+        return sorted(total.items(), key=lambda kv: -kv[1])[:count]
+
+    def summary(self, days: int = 1) -> str:
+        top = self.top(days)
+        if not top:
+            return "Je n'ai encore rien observé."
+        title = "Aujourd'hui :" if days == 1 else f"Sur {days} jours :"
+        return title + "\n" + "\n".join(f"{n} : {s // 60} min" for n, s in top)

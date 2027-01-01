@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
 DEFAULTS = {"nom": "Luxion", "taille": 150, "vitesse": 6, "voix": True, "ecoute": True, "alias": {}, "afficher_entendu": False,
-            "observer_activite": True, "rappel_pause_minutes": 60}
+            "observer_activite": True, "ville": "", "routines": {}, "rappel_pause_minutes": 60}
 
 
 def load_config() -> dict:

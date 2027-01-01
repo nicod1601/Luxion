@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QFileIconProvider, QFrame, QHBoxLayout, QHeaderVi
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from core import aide
+from ui.dashboard import Dashboard
 from ui.command_bar import OrderInput
 from ui.theme import ACCENT, LABELS, MUTED, STATES, STYLE
 
@@ -21,11 +22,11 @@ class Panel(QWidget):
     install_updates = Signal()
     windows_update = Signal()
 
-    def __init__(self, name: str):
+    def __init__(self, name: str, tracker):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setStyleSheet(STYLE)
-        self.resize(460, 580)
+        self.resize(500, 600)
         self.drag = None
 
         root = QVBoxLayout(self)
@@ -51,8 +52,10 @@ class Panel(QWidget):
         self.help_page = self._help()
         self.updates_page = self._updates()
         self.tabs.addTab(self.chat_page, "Discussion")
+        self.dashboard = Dashboard(tracker)
+        self.tabs.addTab(self.dashboard, "Tableau")
         self.tabs.addTab(self.help_page, "Aide")
-        self.tabs.addTab(self._apps(), "Applications")
+        self.tabs.addTab(self._apps(), "Applis")
         self.tabs.addTab(self.updates_page, "Mises à jour")
 
         self.fade = QPropertyAnimation(self, b"windowOpacity", self)
@@ -159,6 +162,9 @@ class Panel(QWidget):
         subject = subject.strip()
         self.help_search.setText(subject if aide.search(subject) else "")
         self.tabs.setCurrentWidget(self.help_page)
+
+    def show_dashboard(self):
+        self.tabs.setCurrentWidget(self.dashboard)
 
     def show_updates_tab(self):
         self.tabs.setCurrentWidget(self.updates_page)
