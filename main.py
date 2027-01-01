@@ -16,7 +16,7 @@ def main() -> int:
 
     # Une seule instance à la fois
     lock = QLockFile(str(Path(tempfile.gettempdir()) / "compagnon.lock"))
-    if not lock.tryLock(100):
+    if not lock.tryLock(15000 if "--restart" in sys.argv else 100):
         return 0
 
     controller = Controller(app, load_config())

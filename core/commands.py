@@ -2,6 +2,8 @@
 import re
 from dataclasses import dataclass
 
+from services.reminders import START
+
 
 @dataclass
 class Command:
@@ -10,6 +12,8 @@ class Command:
 
 
 PATTERNS = [
+    (r"^(?:(?:mets?|mais)[- ]toi [àa] jour|mets? [àa] jour luxion)$", "maj_luxion"),
+    (r"^v[ée]rifie[rz]? (?:ta|tes) (?:version|mises? [àa] jour)$", "version"),
     (r"^(?:aide|help)(?:[- ]moi)?(?: (.+?))?\s*\??$", "aide"),
     (r"^(?:qu'est[- ]ce que tu sais faire|que sais[- ]tu faire|tu sais faire quoi)\s*\??$", "aide"),
     (r"^viens(?: ici)?$", "venir"),
@@ -20,7 +24,14 @@ PATTERNS = [
     (r"^(?:balade|promène[- ]toi)$", "balade"),
     (r"^note (.+)$", "noter"),
     (r"^(?:mes )?notes$", "notes"),
-    (r"^rappelle[- ]moi dans (\d+) ?min(?:utes?)? (.+)$", "rappel"),
+    (r"^(?:mes )?rappels$", "rappels"),
+    (r"^(?:annule|efface|supprime) (?:mes |les |tous les )?rappels$", "sans_rappel"),
+    (r"^(?:efface[sr]?|supprime[sr]?)(?:[- ]moi)? (.+)$", "effacer"),
+    (r"^vide (?!la corbeille)(.+)$", "vider"),
+    (r"^(?:range|trie) (.+)$", "ranger"),
+    (r"^(?:trouve|où est) (?:le fichier |le dossier )?(.+?)\s*\??$", "trouver"),
+    (r"^verrouille (?:le |mon )?(?:pc|ordi(?:nateur)?)$", "verrouiller"),
+    (r"^(?:mode )?concentration(?: (\d+))?(?: ?min(?:utes)?)?$", "concentration"),
     (r"^(?:résumé|bilan|qu'est[- ]ce que j'ai fait)\s*\??$", "bilan"),
     (r"^(?:état|etat) (?:du )?pc$", "etat"),
     (r"^(?:quitte|au revoir)$", "quitter"),
@@ -60,6 +71,8 @@ def parse(text: str) -> Command:
                   r"|je (?:veux|voudrais) que tu) (?:m'(?=ouvr)|me (?=fa|cherche|recherche|lance))?",
                   "", text, flags=re.I)
     text = re.sub(r" (?:s'il te pla[iî]t|stp)$", "", text, flags=re.I)
+    if START.match(text):
+        return Command("rappel", text)
     query = parse_search(text)
     if query is not None:
         return Command("chercher", query)

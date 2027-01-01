@@ -1,19 +1,23 @@
 """Relie l'interface, les commandes et les services."""
 import json
 import os
+import random
+import sys
 import time
+from datetime import datetime, timedelta
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QProcess, QTimer
 from PySide6.QtGui import QCursor
 
 from core.aide import suggest
 from core.commands import parse
-from core.config import DATA_DIR
+from core.config import DATA_DIR, ROOT
 from core.speech import SLEEP, STOP, clean, find_wake, normalize
-from services import actions, apps, autostart, updates
+from services import actions, apps, autostart, files, reminders, selfupdate, updates
 from services.activity import ActivityTracker
 from services.notes import Notes
 from services.voice import Listener, Speaker
+from ui.cleanup import Cleanup
 from ui.command_bar import CommandBar
 from ui.panel import Panel
 from ui.robot import Robot
@@ -44,6 +48,13 @@ class Controller:
         self.awake_timer = QTimer(singleShot=True, interval=8000, timeout=self.rest)
         self.tray = Tray(config["nom"], autostart.is_enabled())
         self.notes = Notes()
+        self.self_updater = selfupdate.SelfUpdater()
+        self.self_updater.done.connect(self.self_updated)
+        self.reminders = reminders.Reminders()
+        self.reminder_timer = QTimer(interval=1000, timeout=self.ring)
+        self.cleanup = Cleanup()
+        self.cleanup.finished.connect(self.cleaned)
+        self.cleanup.ok.clicked.connect(lambda: self.robot.set_state("efface"))
         self.tracker = ActivityTracker()
 
         self.robot.clicked.connect(self.on_click)
@@ -78,8 +89,10 @@ class Controller:
         self.robot.show()
         self.tray.show()
         self.break_timer.start()
+        self.reminder_timer.start()
         self.set_watch(self.config["observer_activite"])
         self.say(f"Bonjour ! Je suis {self.config['nom']}.")
+        QTimer.singleShot(15_000, lambda: self.self_updater.start(False, asked=False))
         if self.config["ecoute"]:
             self.listener.start()
 
@@ -137,6 +150,9 @@ class Controller:
 
     def rest(self):
         listening = time.monotonic() < self.awake_until
+        if self.cleanup.timer.isActive():
+            self.robot.set_state("efface")
+            return
         self.robot.set_state("veille" if self.asleep else "ecoute" if listening else "calme")
 
     def on_heard(self, text: str):
@@ -154,7 +170,7 @@ class Controller:
                 self.wake_up()
             if not said:
                 self.attend()
-                self.say("Oui ?")
+                self.say(random.choice(("Oui ?", "Je t'écoute.", "Dis-moi.")))
                 return
         elif self.asleep or time.monotonic() >= self.awake_until:
             if self.config["afficher_entendu"] and not self.asleep:
@@ -193,13 +209,15 @@ class Controller:
     def hush(self):
         self.awake_until = self.search_until = 0.0
         self.speaker.stop()
+        self.cleanup.cancel()
         if not self.asleep:
-            self.robot.say("D'accord.")
+            self.robot.say(random.choice(("D'accord.", "Ça marche.", "OK.")))
             self.rest()
 
     def sleep(self):
         if self.asleep:
             return
+        self.cleanup.cancel()
         self.say("Je m'éteins. À plus tard.")
         self.asleep = True
         self.awake_until = self.search_until = 0.0
@@ -253,6 +271,39 @@ class Controller:
         self.panel.report.setPlainText(report)
         self.say("J'ai fini de vérifier. Regarde l'onglet Mises à jour.")
 
+    def self_updated(self, message: str, restart: bool, asked: bool):
+        if not asked and "disponible" not in message:
+            return  # au démarrage, on ne parle que s'il y a du nouveau
+        self.say(message)
+        if restart:
+            QTimer.singleShot(3000, self.restart)
+
+    def restart(self):
+        QProcess.startDetached(sys.executable, [str(ROOT / "main.py"), "--restart"], str(ROOT))
+        self.app.quit()
+
+    def propose(self, paths, action, verb, dest):
+        if self.cleanup.timer.isActive():
+            self.say("J'ai déjà une tâche en cours.")
+        elif not paths:
+            self.say("Rien trouvé. Donne le nom exact, par exemple : efface test.txt dans bureau.")
+        else:
+            self.panel.hide()
+            self.say(f"{verb} {len(paths)} élément(s) ? Vérifie la liste, puis dis oui ou non.")
+            self.robot.bubble.hide()
+            self.cleanup.ask(paths, action, verb, dest, self.robot)
+            self.expect(30)
+
+    def cleaned(self, report):
+        self.rest()
+        self.say(report)
+
+    def ring(self):
+        for message in self.reminders.pop_due():
+            self.wake_up()
+            self.app.beep()
+            self.say(f"Rappel : {message}")
+
     def web_search(self, query: str):
         if query:
             self.say(actions.search(query))
@@ -262,6 +313,15 @@ class Controller:
             self.expect()
 
     def execute(self, text: str):
+        if self.cleanup.isVisible():
+            answer = clean(text)
+            if answer in ("oui", "confirme", "vas y"):
+                self.robot.set_state("efface")
+                self.cleanup.start()
+                return
+            if answer in ("non", "annule", "stop"):
+                self.cleanup.cancel()
+                return
         cmd = parse(text)
         pending, self.search_until = time.monotonic() < self.search_until, 0.0
         if pending:  # réponse à « Que dois-je chercher ? »
@@ -315,17 +375,48 @@ class Controller:
             self.web_search(cmd.arg)
         elif cmd.action == "noter":
             self.notes.add(cmd.arg)
-            self.say("C'est noté.")
+            self.say(random.choice(("C'est noté.", "Je garde ça.", "C'est fait.")))
         elif cmd.action == "notes":
             self.say(self.notes.latest())
         elif cmd.action == "rappel":
-            minutes, message = cmd.arg.split("|", 1)
-            if not 0 < int(minutes) <= 1440:
-                self.say("Choisis entre 1 et 1440 minutes.")
-                return
-            QTimer.singleShot(int(minutes) * 60_000,
-                              lambda: self.say(f"Rappel : {message}"))
-            self.say(f"Je te le rappelle dans {minutes} min.")
+            due, message = reminders.parse(cmd.arg)
+            if due is None:
+                self.say("Quand ? Par exemple : rappelle-moi de boire dans 10 min, ou à 18h30.")
+            else:
+                self.reminders.add(due, message)
+                self.say(f"Je te le rappelle le {due:%d/%m à %H:%M} : {message}")
+        elif cmd.action in ("maj_luxion", "version"):
+            self.say("Je regarde sur GitHub.")
+            self.self_updater.start(cmd.action == "maj_luxion")
+        elif cmd.action == "rappels":
+            self.open_panel()
+            self.say(self.reminders.summary())
+        elif cmd.action == "sans_rappel":
+            self.reminders.clear()
+            self.say("Rappels annulés.")
+        elif cmd.action == "concentration":
+            minutes = min(max(int(cmd.arg or 25), 1), 240)
+            self.reminders.add(datetime.now() + timedelta(minutes=minutes), "fais une pause, bravo !")
+            self.say(f"Concentration : {minutes} min. Au travail !")
+        elif cmd.action in ("effacer", "vider"):
+            text = f"tout dans {cmd.arg}" if cmd.action == "vider" else cmd.arg
+            self.propose(files.targets(text), files.trash, "Supprimer", "Corbeille")
+        elif cmd.action == "ranger":
+            where = files.folder(cmd.arg)
+            if where:
+                self.propose(files.sortable(where), files.sort, "Ranger", "dossiers par type")
+            else:
+                self.say("Dossiers possibles : " + ", ".join(files.FOLDERS))
+        elif cmd.action == "trouver":
+            found = files.find(f"*{cmd.arg}*", limit=8)
+            self.open_panel()
+            self.say("\n".join(map(str, found)) or "Je n'ai rien trouvé.")
+        elif cmd.action == "verrouiller":
+            try:
+                import ctypes
+                ctypes.windll.user32.LockWorkStation()
+            except (AttributeError, OSError):
+                self.say("Impossible de verrouiller.")
         elif cmd.action == "bilan":
             self.say(self.tracker.summary())
         elif cmd.action == "etat":

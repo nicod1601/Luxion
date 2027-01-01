@@ -44,3 +44,11 @@ Rien n'est envoyé, sauf le texte d'une recherche que tu demandes (à Google). L
 ## Limites
 Les ordres sont des phrases prévues à l'avance (pas encore d'IA).
 Les rappels sont perdus si tu quittes.
+
+## Rappels et fichiers
+- `rappelle-moi de boire dans 10 min`, `dans 1h30`, `à 18h30`, `demain à 9h`. Les rappels sont sauvegardés.
+- `efface test.txt dans bureau`, `efface *.tmp`, `vide téléchargements`, `range téléchargements`, `trouve facture`.
+- Rien n'est touché avant ton « oui ». Suppression vers la Corbeille, dossiers personnels uniquement.
+- `concentration 25`, `verrouille le pc`.
+
+Après mise à jour : relance `installer.bat` (nouvelle dépendance `send2trash`).

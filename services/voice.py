@@ -1,6 +1,7 @@
 """Voix : reconnaissance locale (Vosk) et synthèse vocale du système."""
 import json
 import queue
+import threading
 
 from PySide6.QtCore import QLocale, QObject, QThread, Signal
 
@@ -8,6 +9,7 @@ from core.config import ROOT
 from core.speech import STOP, clean
 
 MODEL_DIR = ROOT / "models" / "fr"
+TOM = ROOT / "models" / "voix" / "fr_FR-tom-medium.onnx"
 
 
 class Listener(QThread):
@@ -55,12 +57,22 @@ class Listener(QThread):
 
 class Speaker(QObject):
     speaking = Signal(bool)
+    _state = Signal(bool)  # depuis le fil audio vers l'interface
+    _fallback = Signal(str)
 
     def __init__(self, enabled: bool):
         super().__init__()
         self.enabled = enabled
         self.engine = None
         self.male = False
+        self.piper = None
+        self.generation = 0  # change à chaque « stop »
+        self.texts = queue.Queue()
+        self._state.connect(self._relay)
+        self._fallback.connect(self._windows_say)
+        self.use_tom = TOM.exists() and TOM.with_name(TOM.name + ".json").exists()
+        if self.use_tom:
+            threading.Thread(target=self._run, daemon=True).start()
         try:
             from PySide6.QtTextToSpeech import QTextToSpeech, QVoice
             engines = QTextToSpeech.availableEngines()
@@ -85,10 +97,51 @@ class Speaker(QObject):
         except (ImportError, RuntimeError):
             pass
 
+    def _relay(self, active: bool):
+        self.speaking.emit(active)
+
+    def _windows_say(self, text: str):
+        if self.engine:
+            self.engine.say(text)
+
+    def _run(self):
+        while True:
+            generation, text = self.texts.get()
+            if generation != self.generation:
+                continue
+            try:
+                self._play(generation, text)
+            except Exception as error:  # Piper absent ou cassé : voix Windows
+                print(f"Voix Tom indisponible : {error}")
+                self.use_tom = False
+                self._fallback.emit(text)
+            finally:
+                self._state.emit(False)
+
+    def _play(self, generation: int, text: str):
+        import sounddevice as sd
+        from piper_tts import PiperVoice
+        self.piper = self.piper or PiperVoice.load(TOM)
+        for chunk in self.piper.synthesize(text):
+            data, step = chunk.audio_int16_bytes, chunk.sample_rate // 10 * 2
+            with sd.RawOutputStream(samplerate=chunk.sample_rate, channels=1,
+                                    dtype="int16") as out:
+                self._state.emit(True)
+                for i in range(0, len(data), step):  # par 0,1 s, pour pouvoir couper
+                    if generation != self.generation:
+                        return
+                    out.write(data[i:i + step])
+
     def stop(self):
+        self.generation += 1
         if self.engine:
             self.engine.stop()
 
     def say(self, text: str):
-        if self.enabled and self.engine:
-            self.engine.say(text)
+        if not self.enabled:
+            return
+        if self.use_tom:
+            self.stop()  # la nouvelle phrase remplace l'ancienne
+            self.texts.put((self.generation, text))
+        else:
+            self._windows_say(text)
