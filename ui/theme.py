@@ -1,7 +1,9 @@
 """Couleurs et style communs."""
 BG, CARD, LINE = "#0d1220", "#171f33", "#2a3654"
 ACCENT, TEXT, MUTED = "#4fd1c5", "#e8f6ff", "#8a98b8"
-STATES = {"calme": "#4fd1c5", "ecoute": "#ff6fae", "parle": "#ffc857", "pense": "#9d8cff"}
+STATES = {"calme": "#4fd1c5", "ecoute": "#ff6fae", "parle": "#ffc857", "pense": "#9d8cff", "veille": "#5b6478"}
+LABELS = {"calme": "En attente", "ecoute": "À l'écoute", "parle": "Parle",
+          "pense": "Réfléchit", "veille": "Éteint"}
 
 STYLE = f"""
 QWidget {{ color:{TEXT}; font-family:'Segoe UI'; font-size:13px; }}

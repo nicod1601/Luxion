@@ -4,7 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
-DEFAULTS = {"nom": "Luxion", "taille": 150, "vitesse": 6, "voix": True, "mot_reveil": False,
+DEFAULTS = {"nom": "Luxion", "taille": 150, "vitesse": 6, "voix": True, "ecoute": True, "alias": {}, "diagnostic": True,
             "observer_activite": True, "rappel_pause_minutes": 60}
 
 

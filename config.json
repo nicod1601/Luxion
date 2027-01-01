@@ -5,5 +5,7 @@
   "observer_activite": true,
   "rappel_pause_minutes": 60,
   "voix": true,
-  "mot_reveil": false
+  "ecoute": true,
+  "alias": {},
+  "diagnostic": true
 }

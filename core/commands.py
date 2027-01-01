@@ -14,6 +14,8 @@ PATTERNS = [
     (r"^viens(?: ici)?$", "venir"),
     (r"^va (?:en |au |à )?(haut|bas|gauche|droite|centre)$", "aller"),
     (r"^(?:reste|stop|pause)$", "rester"),
+    (r"^(?:ferme[- ]toi|éteins[- ]toi|dors)$", "dormir"),
+    (r"^(?:allume|réveille)[- ]toi$", "reveiller"),
     (r"^(?:balade|promène[- ]toi)$", "balade"),
     (r"^cherche (.+)$", "chercher"),
     (r"^note (.+)$", "noter"),
@@ -22,16 +24,21 @@ PATTERNS = [
     (r"^(?:résumé|bilan|qu'est[- ]ce que j'ai fait)\s*\??$", "bilan"),
     (r"^(?:état|etat) (?:du )?pc$", "etat"),
     (r"^(?:quitte|au revoir)$", "quitter"),
-    (r"^(?:vérifie(?:r)? )?(?:les )?mises? à jour$", "maj"),
+    (r"^v[ée]rifie[rz]? .*mises? [àa] jour.*$", "maj"),
+    (r"^(?:mets?|mettre|mais) (?:[àa] jour)(?: .*)?$", "installer"),
+    (r"^(?:(?:fais|lance|installe) )?(?:(?:les|mes) )?mises? [àa] jour(?: .*)?$", "installer"),
+    (r"^apprends? (?:mon appel|ma voix)$", "apprendre"),
     (r"^(?:ouvre (?:le )?)?(?:panneau|menu)$", "panneau"),
     (r"^(?:tais[- ]toi|silence)$", "silence"),
     (r"^parle$", "parler"),
-    (r"^(?:ouvre|lance) (.+)$", "ouvrir"),
+    (r"^(?:ouvr(?:e|es|ir)|lance[sr]?|démarre[sr]?)(?:[- ]moi)? (.+)$", "ouvrir"),
 ]
 
 
 def parse(text: str) -> Command:
     text = text.strip()
+    text = re.sub(r"^(?:(?:est[- ]ce que )?(?:tu )?peux(?:[- ]tu)?|je veux que tu) ", "", text, flags=re.I)
+    text = re.sub(r" (?:s'il te pla[iî]t|stp)$", "", text, flags=re.I)
     for pattern, action in PATTERNS:
         match = re.match(pattern, text, re.IGNORECASE)
         if match:

@@ -10,9 +10,12 @@
 Glisse le drone pour le déplacer, clique dessus pour ouvrir le panneau.
 
 ## Voix
-Clique sur 🎤 puis parle. La reconnaissance est faite sur ton PC (Vosk).
-Pour l'appeler par son nom, mets `"mot_reveil": true` dans `config.json` :
-le micro reste alors ouvert en permanence. `"voix": false` le rend muet.
+- « OK Luxion » puis ton ordre (dans les 8 s), ou « OK Luxion, lance code ».
+- « Stop Luxion » : il se tait.
+- « Luxion, ferme-toi » : veille. « OK Luxion » ou un clic le rallume.
+- Le micro reste ouvert (`"ecoute": false` pour le couper). Tout reste sur ton PC.
+- Un mot mal compris ? Ajoute-le dans `config.json` : `"alias": {"vé es code": "vscode"}`.
+- Voix masculine : Windows « Microsoft Paul » (pack de langue français).
 
 ## Architecture
 - `main.py` : démarrage

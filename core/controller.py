@@ -1,11 +1,14 @@
 """Relie l'interface, les commandes et les services."""
+import json
 import os
+import time
 
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QCursor
 
 from core.commands import parse
-from core.speech import after_wake_word, normalize
+from core.config import DATA_DIR
+from core.speech import SLEEP, STOP, clean, find_wake, normalize
 from services import actions, apps, autostart, updates
 from services.activity import ActivityTracker
 from services.notes import Notes
@@ -31,24 +34,34 @@ class Controller:
         self.panel.set_apps(self.apps)
         self.speaker = Speaker(config["voix"])
         self.updates = updates.UpdateChecker()
-        self.wake = bool(config["mot_reveil"])
-        self.listener = Listener(continuous=self.wake)
+        self.listener = Listener()
+        self.asleep = False
+        self.learning = 0  # essais restants pour apprendre « OK Luxion »
+        self.calls_file = DATA_DIR / "appels.json"
+        try:
+            self.calls = json.loads(self.calls_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.calls = []
+        self.missed = []  # rappels arrivés pendant la veille
+        self.awake_until = 0.0
+        self.awake_timer = QTimer(singleShot=True, interval=8000, timeout=self.rest)
         self.tray = Tray(config["nom"], autostart.is_enabled())
         self.notes = Notes()
         self.tracker = ActivityTracker()
 
-        self.robot.clicked.connect(self.open_panel)
+        self.robot.clicked.connect(self.on_click)
+        self.listener.stop_heard.connect(self.hush)
         self.tray.talk.connect(self.open_panel)
         self.panel.submitted.connect(self.order)
         self.panel.mic.connect(self.listen)
         self.panel.launch.connect(self.launch)
         self.panel.check_updates.connect(self.check_updates)
-        self.panel.install_updates.connect(updates.install_all)
+        self.panel.install_updates.connect(self.install_updates)
         self.panel.windows_update.connect(updates.windows_update)
         self.updates.done.connect(self.show_updates)
         self.listener.heard.connect(self.on_heard)
         self.listener.failed.connect(self.on_voice_error)
-        self.listener.finished.connect(lambda: self.robot.set_state("calme"))
+        self.listener.finished.connect(self.rest)
         self.speaker.speaking.connect(self.on_speaking)
         app.aboutToQuit.connect(self.stop_voice)
         self.tray.toggle_autostart.connect(autostart.set_enabled)
@@ -66,8 +79,8 @@ class Controller:
         self.tray.show()
         self.break_timer.start()
         self.set_watch(self.config["observer_activite"])
-        self.say(f"Salut ! Je suis {self.config['nom']}. Clique sur moi.")
-        if self.wake:
+        self.say(f"Bonjour ! Je suis {self.config['nom']}.")
+        if self.config["ecoute"]:
             self.listener.start()
 
     def set_watch(self, enabled: bool):
@@ -75,52 +88,147 @@ class Controller:
         self.watch_timer.start() if enabled else self.watch_timer.stop()
 
     def say(self, text: str):
+        if self.asleep:
+            self.missed.append(text)
+            return
         self.robot.say(text)
         self.panel.add_line(self.config["nom"], text)
         self.speaker.say(text if len(text) < 200 else "Voici le résultat.")
 
     def order(self, text: str):
         self.panel.add_line("Toi", text)
-        self.execute(text)
+        said = clean(text)
+        if STOP.search(said):
+            self.hush()
+        elif SLEEP.search(said):
+            self.sleep()
+        elif self.asleep:
+            if find_wake(said, self.calls) is not None or parse(text).action == "reveiller":
+                self.wake_up()
+        else:
+            self.execute(text)
 
     def open_panel(self):
         self.panel.open_near(self.robot)
 
+    def on_click(self):
+        self.wake_up() if self.asleep else self.open_panel()
+
     def listen(self):
-        if self.wake:
-            self.say(f"Je t'écoute en continu. Commence par « {self.config['nom']} ».")
-        elif not self.listener.isRunning():
-            self.robot.set_state("ecoute")
+        if self.asleep:
+            return
+        if not self.listener.isRunning():
             self.listener.start()
+        self.attend()
+
+    def attend(self):
+        """Attend un ordre pendant 8 secondes."""
+        self.awake_until = time.monotonic() + 8
+        self.awake_timer.start()
+        self.robot.say("Je t'écoute…")
+        self.robot.set_state("ecoute")
+
+    def rest(self):
+        listening = time.monotonic() < self.awake_until
+        self.robot.set_state("veille" if self.asleep else "ecoute" if listening else "calme")
 
     def on_heard(self, text: str):
-        if self.wake:
-            text = after_wake_word(text, self.config["nom"])
-            if text is None:
-                return
-        if not text.strip():
-            self.say("Je n'ai rien entendu." if not self.wake else "Oui ?")
+        said = clean(text)
+        if STOP.search(said) or SLEEP.search(said):
+            self.order(said)
             return
-        self.order(normalize(text))
+        if self.learning and not self.asleep:
+            self.learn(said)
+            return
+        rest_of_order = find_wake(said, self.calls)
+        if rest_of_order is not None:
+            said = rest_of_order
+            if self.asleep:
+                self.wake_up()
+            if not said:
+                self.attend()
+                self.say("Oui ?")
+                return
+        elif self.asleep or time.monotonic() >= self.awake_until:
+            if self.config["diagnostic"] and not self.asleep:
+                self.robot.say(f"J'ai entendu : « {text} »")
+            return  # pas adressé à Luxion
+        self.awake_until = 0.0
+        self.order(normalize(said))
+        self.rest()
+
+    def start_learning(self):
+        if not self.listener.isRunning():
+            self.listener.start()
+        self.learning = 3
+        self.say("Je vais apprendre ta voix. Répète mon appel trois fois.")
+
+    def learn(self, said: str):
+        if not (1 <= len(said.split()) <= 4 and len(said.replace(" ", "")) >= 5):
+            self.robot.say(f"Trop différent : « {said} ». Redis « OK Luxion ».")
+            return
+        self.calls = [c for c in self.calls if c != said][-8:] + [said]
+        self.calls_file.write_text(json.dumps(self.calls, ensure_ascii=False), encoding="utf-8")
+        self.learning -= 1
+        if self.learning:
+            self.robot.say(f"Compris « {said} ». Encore {self.learning}.")
+        else:
+            self.say("C'est appris.")
+
+    def install_updates(self):
+        if self.asleep:
+            return
+        if updates.install_all():
+            self.say("Je mets à jour tes logiciels.")
+        else:
+            self.say("La mise à jour n'a pas pu démarrer.")
+
+    def hush(self):
+        self.awake_until = 0.0
+        self.speaker.stop()
+        if not self.asleep:
+            self.robot.say("D'accord.")
+            self.rest()
+
+    def sleep(self):
+        if self.asleep:
+            return
+        self.say("Je m'éteins. À plus tard.")
+        self.asleep = True
+        self.awake_until = 0.0
+        self.robot.stay()
+        self.panel.hide()
+        self.watch_timer.stop()
+        self.break_timer.stop()
+        self.robot.set_state("veille")
+
+    def wake_up(self):
+        if not self.asleep:
+            return
+        self.asleep = False
+        self.break_timer.start()
+        self.set_watch(self.tray.watch.isChecked())
+        self.rest()
+        missed, self.missed = self.missed, []
+        self.say(" ".join(["Me revoilà."] + missed))
 
     def on_voice_error(self, message: str):
-        self.wake = False
-        self.listener.continuous = False
         self.say(message)
 
     def on_speaking(self, active: bool):
         self.listener.muted = active
-        if active:
+        if active and not self.asleep:
             self.robot.set_state("parle")
         else:
-            self.robot.set_state("ecoute" if self.listener.isRunning() and not self.wake
-                                 else "calme")
+            self.rest()
 
     def stop_voice(self):
         self.listener.requestInterruption()
         self.listener.wait(4000)
 
     def launch(self, name: str):
+        if self.asleep:
+            return
         try:
             os.startfile(self.apps[name])
             self.say(f"Je lance {name}.")
@@ -133,7 +241,7 @@ class Controller:
         self.updates.check()
 
     def show_updates(self, report: str):
-        self.robot.set_state("calme")
+        self.rest()
         self.panel.report.setPlainText(report)
         self.say("J'ai fini de vérifier. Regarde l'onglet Mises à jour.")
 
@@ -150,12 +258,21 @@ class Controller:
             self.say("Je ne bouge plus.")
         elif cmd.action == "balade":
             self.robot.wander()
+        elif cmd.action == "dormir":
+            self.sleep()
+        elif cmd.action == "reveiller":
+            self.say("Je suis déjà réveillé.")
         elif cmd.action == "ouvrir":
-            found = apps.find(cmd.arg, self.apps)
+            name = apps.canonical(cmd.arg, self.config["alias"])
+            found = apps.find(apps.FULL_NAMES.get(name, name), self.apps)
             if found:
                 self.launch(found)
             else:
-                self.say(actions.open_target(cmd.arg))
+                self.say(actions.open_target(name))
+        elif cmd.action == "installer":
+            self.install_updates()
+        elif cmd.action == "apprendre":
+            self.start_learning()
         elif cmd.action == "maj":
             self.open_panel()
             self.panel.tabs.setCurrentIndex(2)

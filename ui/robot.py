@@ -1,4 +1,5 @@
 """Le drone : fenêtre transparente, dessin, mouvements et bulle."""
+import html
 import math
 import random
 
@@ -7,21 +8,31 @@ from PySide6.QtGui import (QColor, QCursor, QGuiApplication, QLinearGradient, QP
                            QPainterPath, QPen, QRadialGradient)
 from PySide6.QtWidgets import QLabel, QWidget
 
-from ui.theme import STATES
+from ui.theme import LABELS, STATES
 
 FLAGS = Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
 
 
 class Bubble(QLabel):
+    """Barre de texte toujours affichée au-dessus de Luxion."""
+
     def __init__(self):
         super().__init__(None, FLAGS)
-        self.setTextFormat(Qt.PlainText)
+        self.setTextFormat(Qt.RichText)
         self.setWordWrap(True)
-        self.setMaximumWidth(360)
-        self.setStyleSheet("background:#0d1220; color:#e8f6ff; padding:12px 16px;"
-                           "border:1px solid #4fd1c5; border-radius:14px; font-size:13px;")
+        self.setFixedWidth(320)
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.timer = QTimer(self, singleShot=True, timeout=self.hide)
+        self.message, self.state = "", "calme"
+
+    def refresh(self):
+        color = STATES[self.state]
+        text = html.escape(self.message).replace("\n", "<br>")
+        body = "#8a98b8" if self.state == "veille" else "#e8f6ff"
+        self.setStyleSheet(f"background:rgba(13,18,32,235); color:{body}; padding:10px 14px;"
+                           f"border:1px solid {color}; border-radius:14px; font-size:13px;")
+        self.setText(f"<span style='color:{color}; font-size:11px'><b>● LUXION · "
+                     f"{LABELS[self.state].upper()}</b></span><br>{text}")
+        self.adjustSize()
 
 
 class Robot(QWidget):
@@ -88,13 +99,12 @@ class Robot(QWidget):
         self.place_bubble()
         self.update()
 
-    # --- bulle
+    # --- barre de texte
     def say(self, text: str):
-        self.bubble.setText(text)
-        self.bubble.adjustSize()
+        self.bubble.message = text
+        self.bubble.refresh()
         self.place_bubble()
         self.bubble.show()
-        self.bubble.timer.start(max(4000, len(text) * 70))
 
     def place_bubble(self):
         a = self.area()
@@ -127,7 +137,11 @@ class Robot(QWidget):
                 self.clicked.emit()
 
     def set_state(self, state: str):
-        self.state = state
+        self.state = self.bubble.state = state
+        if state == "veille":
+            self.bubble.message = "Dis « OK Luxion » ou clique sur moi."
+        self.bubble.refresh()
+        self.place_bubble()
         self.update()
 
     # --- dessin (design original : drone à visière)
@@ -135,10 +149,12 @@ class Robot(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.scale(self.width() / 150, self.height() / 150)
-        t = self.phase
+        asleep = self.state == "veille"
+        t = 0.0 if asleep else self.phase
+        p.setOpacity(0.6 if asleep else 1.0)
         color = QColor(STATES[self.state])
         bob = math.sin(t) * 5
-        active = self.state != "calme"
+        active = self.state not in ("calme", "veille")
 
         def faded(alpha):
             c = QColor(color)
@@ -147,7 +163,7 @@ class Robot(QWidget):
 
         # halo et ombre
         glow = QRadialGradient(75, 72 + bob, 72)
-        glow.setColorAt(0.35, faded(90 if active else 55))
+        glow.setColorAt(0.35, faded(0 if asleep else 90 if active else 55))
         glow.setColorAt(1, faded(0))
         p.setPen(Qt.NoPen)
         p.setBrush(glow)
@@ -162,6 +178,12 @@ class Robot(QWidget):
         spin = int(t * (90 if active else 30) * 16) % 5760
         for k in range(3):
             p.drawArc(QRectF(17, 14, 116, 116), spin + k * 1920, 800)
+
+        # réacteur
+        if not asleep:
+            p.setPen(Qt.NoPen)
+            p.setBrush(faded(150))
+            p.drawEllipse(QPointF(75, 117), 12, 4 + abs(math.sin(t * 6)) * 3)
 
         # ailerons
         flap = math.sin(t * 3) * 4
@@ -194,7 +216,13 @@ class Robot(QWidget):
         dx = max(-5.0, min(5.0, delta.x() / 60))
         dy = max(-3.0, min(3.0, delta.y() / 60))
         p.setBrush(color)
-        if self.state == "ecoute":
+        if asleep:
+            for x in (59, 80):
+                p.drawRoundedRect(QRectF(x, 74, 11, 3), 1.5, 1.5)
+            p.setPen(color)
+            p.drawText(QPointF(112, 44), "z")
+            p.drawText(QPointF(122, 32), "Z")
+        elif self.state == "ecoute":
             for i in range(7):
                 h = 4 + abs(math.sin(t * 5 + i)) * 15
                 p.drawRoundedRect(QRectF(53 + i * 6.7, 73.5 - h / 2, 4, h), 2, 2)
@@ -202,6 +230,12 @@ class Robot(QWidget):
             blink = 2 if int(t * 10) % 45 == 0 else 12
             for x in (59, 80):
                 p.drawRoundedRect(QRectF(x + dx, 73.5 - blink / 2 + dy, 11, blink), 5, 5)
+
+        # bouche animée quand il parle
+        if self.state == "parle":
+            for i in range(5):
+                h = 2 + abs(math.sin(t * 7 + i * 1.3)) * 8
+                p.drawRoundedRect(QRectF(63 + i * 5.5, 98 - h / 2, 3, h), 1.5, 1.5)
 
         # antenne
         p.setPen(QPen(color, 2))

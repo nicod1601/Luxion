@@ -1,11 +1,11 @@
 """Voix : reconnaissance locale (Vosk) et synthèse vocale du système."""
 import json
 import queue
-import time
 
 from PySide6.QtCore import QLocale, QObject, QThread, Signal
 
 from core.config import ROOT
+from core.speech import STOP, clean
 
 MODEL_DIR = ROOT / "models" / "fr"
 
@@ -13,10 +13,10 @@ MODEL_DIR = ROOT / "models" / "fr"
 class Listener(QThread):
     heard = Signal(str)
     failed = Signal(str)
+    stop_heard = Signal()
 
-    def __init__(self, continuous: bool = False):
+    def __init__(self):
         super().__init__()
-        self.continuous = continuous
         self.muted = False
         self.model = None
 
@@ -31,24 +31,24 @@ class Listener(QThread):
             rate = int(sd.query_devices(kind="input")["default_samplerate"])
             rec = vosk.KaldiRecognizer(self.model, rate)
             chunks = queue.Queue()
-            end = time.monotonic() + 8
             with sd.RawInputStream(samplerate=rate, blocksize=rate // 4, dtype="int16",
                                    channels=1,
                                    callback=lambda data, *_: chunks.put(bytes(data))):
+                was_muted = False
                 while not self.isInterruptionRequested():
                     data = chunks.get(timeout=3)
-                    if self.muted:  # ne pas s'écouter parler
-                        rec.Reset()
-                        continue
-                    if rec.AcceptWaveform(data):
-                        text = json.loads(rec.Result()).get("text", "")
-                        if text:
-                            self.heard.emit(text)
-                            if not self.continuous:
-                                return
-                    if not self.continuous and time.monotonic() > end:
-                        self.heard.emit(json.loads(rec.FinalResult()).get("text", ""))
-                        return
+                    if was_muted and not self.muted:
+                        rec.Reset()  # oublie ce que Luxion vient de dire
+                    was_muted = self.muted
+                    final = rec.AcceptWaveform(data)
+                    raw = rec.Result() if final else rec.PartialResult()
+                    text = json.loads(raw).get("text" if final else "partial", "")
+                    if self.muted:  # pendant qu'il parle, seul « stop » compte
+                        if STOP.search(clean(text)):
+                            self.stop_heard.emit()
+                            rec.Reset()
+                    elif final and text:
+                        self.heard.emit(text)
         except Exception as error:  # micro absent, bibliothèque manquante...
             self.failed.emit(f"Micro indisponible : {error}")
 
@@ -60,14 +60,34 @@ class Speaker(QObject):
         super().__init__()
         self.enabled = enabled
         self.engine = None
+        self.male = False
         try:
-            from PySide6.QtTextToSpeech import QTextToSpeech
-            self.engine = QTextToSpeech(self)
-            self.engine.setLocale(QLocale(QLocale.French, QLocale.France))
-            self.engine.stateChanged.connect(
-                lambda s: self.speaking.emit(s == QTextToSpeech.State.Speaking))
+            from PySide6.QtTextToSpeech import QTextToSpeech, QVoice
+            engines = QTextToSpeech.availableEngines()
+            # winrt donne accès à la voix « Paul », sapi souvent seulement à « Hortense »
+            for name in sorted(engines, key=lambda e: e != "winrt"):
+                if name == "mock":
+                    continue
+                engine = QTextToSpeech(name, self)
+                engine.setLocale(QLocale(QLocale.French, QLocale.France))
+                self.engine = self.engine or engine
+                men = [v for v in engine.availableVoices()
+                       if v.gender() == QVoice.Male or "paul" in v.name().lower()]
+                if men:
+                    self.engine, self.male = engine, True
+                    engine.setVoice(men[0])
+                    break
+            if self.engine:
+                if not self.male:
+                    self.engine.setPitch(-0.6)  # secours : voix plus grave
+                self.engine.stateChanged.connect(
+                    lambda s: self.speaking.emit(s == QTextToSpeech.State.Speaking))
         except (ImportError, RuntimeError):
             pass
+
+    def stop(self):
+        if self.engine:
+            self.engine.stop()
 
     def say(self, text: str):
         if self.enabled and self.engine:

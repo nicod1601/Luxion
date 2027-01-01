@@ -3,7 +3,7 @@ from PySide6.QtCore import QFileInfo, QPropertyAnimation, Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QFileIconProvider, QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem,
-                               QMessageBox, QPlainTextEdit, QPushButton, QTabWidget,
+                               QPlainTextEdit, QPushButton, QTabWidget,
                                QVBoxLayout, QWidget)
 
 from ui.theme import STYLE
@@ -66,6 +66,8 @@ class Panel(QWidget):
             grid.addWidget(self._button(label, lambda o=order: self.submitted.emit(o)),
                            i // 3, i % 3)
         box.addLayout(grid)
+        box.addWidget(self._button("🎙 Apprendre mon « OK Luxion »",
+                                   lambda: self.submitted.emit("apprends mon appel")))
         row = QHBoxLayout()
         self.entry = QLineEdit(placeholderText=f"Un ordre pour {name}…")
         self.entry.returnPressed.connect(self._send)
@@ -94,16 +96,9 @@ class Panel(QWidget):
         self.report.setFont(QFont("Consolas", 9))
         box.addWidget(self.report)
         box.addWidget(self._button("🔍 Vérifier les applications", self.check_updates.emit))
-        box.addWidget(self._button("⬇ Tout installer", self._confirm))
+        box.addWidget(self._button("⬇ Tout mettre à jour", self.install_updates.emit))
         box.addWidget(self._button("🪟 Ouvrir Windows Update", self.windows_update.emit))
         return page
-
-    def _confirm(self):
-        answer = QMessageBox.question(
-            self, "Mises à jour", "Mettre à jour toutes les applications avec winget ?\n"
-            "Ferme d'abord ton travail en cours.")
-        if answer == QMessageBox.Yes:
-            self.install_updates.emit()
 
     def set_apps(self, apps: dict):
         provider = QFileIconProvider()

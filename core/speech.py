@@ -1,5 +1,6 @@
 """Nettoie une phrase dictée pour qu'elle devienne un ordre."""
 import re
+from difflib import SequenceMatcher
 
 UNITS = ("zéro un deux trois quatre cinq six sept huit neuf dix onze douze treize "
          "quatorze quinze seize").split()
@@ -13,7 +14,15 @@ for tens, value in (("vingt", 20), ("trente", 30), ("quarante", 40), ("cinquante
 NUMBERS["soixante"] = 60
 
 # Le petit modèle ne connaît pas forcément « Luxion » : on accepte des sons proches
-WAKE = r"^(?:luxion|lux ion|luxe ion|luxe|lucien|lucion)\b\s*"
+NAME = r"(?:luxion|lux ion|luxe ion|luc sion|lucien|lucion|luxe)"
+OK = r"(?:ok|okay|oké|okey|hockey|hoquet|au quai)"
+WAKE = re.compile(rf"\b(?:{OK} {NAME}|(?:allume|réveille) toi {NAME})\b")
+STOP = re.compile(rf"\b(?:stop(?:pe)? {NAME}|{NAME} stop)\b")
+SLEEP = re.compile(rf"\b(?:{NAME} ferme toi|ferme toi {NAME})\b")
+
+
+def clean(text: str) -> str:
+    return " ".join(text.lower().replace("-", " ").split())
 
 
 def normalize(text: str) -> str:
@@ -28,7 +37,34 @@ def normalize(text: str) -> str:
     return re.sub(r"^ouvr(?:es|ir)\b", "ouvre", text)
 
 
-def after_wake_word(text: str, name: str):
-    """Renvoie l'ordre si la phrase commence par le nom, sinon None."""
-    match = re.match(rf"{WAKE}|^{re.escape(name.lower())}\b\s*", text.lower())
-    return text[match.end():] if match else None
+OK_WORDS = {"ok", "okay", "oké", "okey", "hockey", "hoquet", "quai", "oh", "au", "eau"}
+
+
+def find_wake(said: str, learned=()):
+    """Renvoie ce qui suit « OK Luxion » (même mal transcrit), sinon None."""
+    match = WAKE.search(said)
+    if match:
+        return said[match.end():].strip()
+    words = said.split()
+    for phrase in learned:  # ta façon de le dire, apprise avec « apprends mon appel »
+        n = len(phrase.split())
+        if SequenceMatcher(None, " ".join(words[:n]), phrase).ratio() >= 0.85:
+            return " ".join(words[n:])
+    for i in range(len(words)):
+        # après « ok » on est tolérant ; sans « ok », il faut un nom très proche en début de phrase
+        if words[i] in OK_WORDS:
+            start, minimum = i + 1, 0.6
+        elif i == 0:
+            start, minimum = 0, 0.8
+        else:
+            continue
+        score, end = 0.0, start
+        for n in (1, 2, 3):
+            heard = "".join(words[start:start + n]).replace("'", "")
+            for name in ("luxion", "lucien"):
+                ratio = SequenceMatcher(None, heard, name).ratio()
+                if ratio > score:
+                    score, end = ratio, start + n
+        if score >= minimum:
+            return " ".join(words[end:])
+    return None

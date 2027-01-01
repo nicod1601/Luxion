@@ -23,7 +23,7 @@ class UpdateChecker(QObject):
     def _finished(self, *_):
         raw = bytes(self.process.readAll()).decode("utf-8", errors="replace")
         lines = [l.split("\r")[-1].rstrip() for l in raw.replace("\r\n", "\n").split("\n")]
-        lines = [l for l in lines if len(l.strip()) > 2]
+        lines = [l for l in lines if len(l.strip()) > 2 and not set("█▒") & set(l)]
         self.done.emit("\n".join(lines) or "winget n'a rien renvoyé.")
 
     def _error(self, error):
@@ -32,9 +32,15 @@ class UpdateChecker(QObject):
                            "depuis le Microsoft Store.")
 
 
-def install_all():
-    """Fenêtre visible : l'utilisateur suit et confirme les demandes."""
-    os.startfile("cmd.exe", arguments="/k winget upgrade --all")
+def install_all() -> bool:
+    """Installe tout sans question. « runas » : une seule autorisation Windows au départ."""
+    args = ("/k winget upgrade --all --include-unknown --silent --disable-interactivity "
+            "--accept-package-agreements --accept-source-agreements")
+    try:
+        os.startfile("cmd.exe", "runas", args)
+    except (OSError, AttributeError):
+        return False
+    return True
 
 
 def windows_update():
