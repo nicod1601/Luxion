@@ -25,7 +25,7 @@ def open_target(name: str) -> str:
 
 def search(text: str) -> str:
     webbrowser.open("https://www.google.com/search?q=" + quote_plus(text))
-    return f"Je cherche : {text}"
+    return "Je lance la recherche sur Google."
 
 
 def system_status() -> str:

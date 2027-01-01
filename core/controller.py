@@ -6,6 +6,7 @@ import time
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QCursor
 
+from core.aide import suggest
 from core.commands import parse
 from core.config import DATA_DIR
 from core.speech import SLEEP, STOP, clean, find_wake, normalize
@@ -13,16 +14,10 @@ from services import actions, apps, autostart, updates
 from services.activity import ActivityTracker
 from services.notes import Notes
 from services.voice import Listener, Speaker
+from ui.command_bar import CommandBar
 from ui.panel import Panel
 from ui.robot import Robot
 from ui.tray import Tray
-
-AIDE = ("lance <appli> · mises à jour · parle · silence\n"
-        "viens · va gauche/droite/haut/bas/centre · reste · balade\n"
-        "ouvre <appli ou site> · cherche <texte>\n"
-        "note <texte> · notes · rappelle-moi dans 10 min <texte>\n"
-        "bilan · état pc · quitte")
-
 
 class Controller:
     def __init__(self, app, config):
@@ -30,6 +25,8 @@ class Controller:
         self.config = config
         self.robot = Robot(config["taille"], config["vitesse"])
         self.panel = Panel(config["nom"])
+        self.bar = CommandBar(config["nom"])  # saisie rapide (clic droit)
+        self.search_until = 0.0  # il attend le texte d'une recherche
         self.apps = apps.scan()
         self.panel.set_apps(self.apps)
         self.speaker = Speaker(config["voix"])
@@ -50,6 +47,9 @@ class Controller:
         self.tracker = ActivityTracker()
 
         self.robot.clicked.connect(self.on_click)
+        self.robot.right_clicked.connect(lambda: self.bar.open_near(self.robot))
+        self.robot.state_changed.connect(self.panel.set_state)
+        self.bar.submitted.connect(self.order)
         self.listener.stop_heard.connect(self.hush)
         self.tray.talk.connect(self.open_panel)
         self.panel.submitted.connect(self.order)
@@ -95,8 +95,9 @@ class Controller:
         self.panel.add_line(self.config["nom"], text)
         self.speaker.say(text if len(text) < 200 else "Voici le résultat.")
 
-    def order(self, text: str):
-        self.panel.add_line("Toi", text)
+    def order(self, text: str, voice: bool = False):
+        if not voice:  # seul ce que tu écris apparaît dans la discussion
+            self.panel.add_line("Toi", text)
         said = clean(text)
         if STOP.search(said):
             self.hush()
@@ -124,9 +125,15 @@ class Controller:
     def attend(self):
         """Attend un ordre pendant 8 secondes."""
         self.awake_until = time.monotonic() + 8
-        self.awake_timer.start()
+        self.awake_timer.start(8000)
         self.robot.say("Je t'écoute…")
         self.robot.set_state("ecoute")
+
+    def expect(self, seconds: int = 10):
+        """Laisse le temps de répondre à une question."""
+        self.awake_until = time.monotonic() + seconds
+        self.awake_timer.start(seconds * 1000)
+        self.rest()
 
     def rest(self):
         listening = time.monotonic() < self.awake_until
@@ -135,7 +142,7 @@ class Controller:
     def on_heard(self, text: str):
         said = clean(text)
         if STOP.search(said) or SLEEP.search(said):
-            self.order(said)
+            self.order(said, voice=True)
             return
         if self.learning and not self.asleep:
             self.learn(said)
@@ -150,11 +157,11 @@ class Controller:
                 self.say("Oui ?")
                 return
         elif self.asleep or time.monotonic() >= self.awake_until:
-            if self.config["diagnostic"] and not self.asleep:
+            if self.config["afficher_entendu"] and not self.asleep:
                 self.robot.say(f"J'ai entendu : « {text} »")
             return  # pas adressé à Luxion
         self.awake_until = 0.0
-        self.order(normalize(said))
+        self.order(normalize(said), voice=True)
         self.rest()
 
     def start_learning(self):
@@ -165,13 +172,13 @@ class Controller:
 
     def learn(self, said: str):
         if not (1 <= len(said.split()) <= 4 and len(said.replace(" ", "")) >= 5):
-            self.robot.say(f"Trop différent : « {said} ». Redis « OK Luxion ».")
+            self.robot.say("Trop différent. Redis « OK Luxion ».")
             return
         self.calls = [c for c in self.calls if c != said][-8:] + [said]
         self.calls_file.write_text(json.dumps(self.calls, ensure_ascii=False), encoding="utf-8")
         self.learning -= 1
         if self.learning:
-            self.robot.say(f"Compris « {said} ». Encore {self.learning}.")
+            self.robot.say(f"Compris. Encore {self.learning}.")
         else:
             self.say("C'est appris.")
 
@@ -184,7 +191,7 @@ class Controller:
             self.say("La mise à jour n'a pas pu démarrer.")
 
     def hush(self):
-        self.awake_until = 0.0
+        self.awake_until = self.search_until = 0.0
         self.speaker.stop()
         if not self.asleep:
             self.robot.say("D'accord.")
@@ -195,9 +202,10 @@ class Controller:
             return
         self.say("Je m'éteins. À plus tard.")
         self.asleep = True
-        self.awake_until = 0.0
+        self.awake_until = self.search_until = 0.0
         self.robot.stay()
         self.panel.hide()
+        self.bar.hide()
         self.watch_timer.stop()
         self.break_timer.stop()
         self.robot.set_state("veille")
@@ -245,10 +253,28 @@ class Controller:
         self.panel.report.setPlainText(report)
         self.say("J'ai fini de vérifier. Regarde l'onglet Mises à jour.")
 
+    def web_search(self, query: str):
+        if query:
+            self.say(actions.search(query))
+        else:
+            self.search_until = time.monotonic() + 30
+            self.say("Que dois-je chercher ?")
+            self.expect()
+
     def execute(self, text: str):
         cmd = parse(text)
+        pending, self.search_until = time.monotonic() < self.search_until, 0.0
+        if pending:  # réponse à « Que dois-je chercher ? »
+            if clean(text) in ("non", "annule", "rien", "laisse tomber"):
+                self.say("D'accord.")
+                return
+            if cmd.action == "inconnu":
+                self.web_search(text)
+                return
         if cmd.action == "aide":
-            self.say(AIDE)
+            self.open_panel()
+            self.panel.show_help(cmd.arg)
+            self.say("Voici l'aide. Double-clique sur un ordre pour l'utiliser.")
         elif cmd.action == "venir":
             self.robot.move_to(QCursor.pos())
         elif cmd.action == "aller":
@@ -275,7 +301,7 @@ class Controller:
             self.start_learning()
         elif cmd.action == "maj":
             self.open_panel()
-            self.panel.tabs.setCurrentIndex(2)
+            self.panel.show_updates_tab()
             self.check_updates()
         elif cmd.action == "panneau":
             self.open_panel()
@@ -286,7 +312,7 @@ class Controller:
             self.speaker.enabled = True
             self.say("Ma voix est activée.")
         elif cmd.action == "chercher":
-            self.say(actions.search(cmd.arg))
+            self.web_search(cmd.arg)
         elif cmd.action == "noter":
             self.notes.add(cmd.arg)
             self.say("C'est noté.")
@@ -307,4 +333,8 @@ class Controller:
         elif cmd.action == "quitter":
             self.app.quit()
         else:
-            self.say("Je n'ai pas compris. Tape « aide ».")
+            entry = suggest(cmd.arg)
+            if entry:
+                self.say(f"Je n'ai pas compris. Essaie : « {entry.usage} ».")
+            else:
+                self.say("Je n'ai pas compris. Écris « aide » pour voir mes ordres.")

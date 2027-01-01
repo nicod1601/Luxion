@@ -1,0 +1,64 @@
+"""Catalogue des ordres : sert à l'aide, aux suggestions et à la saisie automatique."""
+import difflib
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Entry:
+    category: str
+    usage: str        # ce qu'on affiche
+    description: str
+    text: str         # ce qu'on met dans la zone de saisie
+    run: bool = True  # False : il faut compléter, ou confirmer avec Entrée
+
+
+ENTRIES = [
+    Entry("Recherche et applis", "cherche <texte>", "Recherche sur Google", "cherche ", False),
+    Entry("Recherche et applis", "ouvre <appli ou site>", "Appli ou site web", "ouvre ", False),
+    Entry("Recherche et applis", "lance <appli>", "Lance une application", "lance ", False),
+    Entry("Déplacement", "viens", "Vient vers la souris", "viens"),
+    Entry("Déplacement", "va à gauche", "Aussi : haut, bas", "va à gauche"),
+    Entry("Déplacement", "va à droite", "Côté droit", "va à droite"),
+    Entry("Déplacement", "va au centre", "Milieu de l'écran", "va au centre"),
+    Entry("Déplacement", "reste", "Ne bouge plus", "reste"),
+    Entry("Déplacement", "balade", "Se promène", "balade"),
+    Entry("Notes et rappels", "note <texte>", "Garde une note", "note ", False),
+    Entry("Notes et rappels", "notes", "Les dernières notes", "notes"),
+    Entry("Notes et rappels", "rappelle-moi dans 10 min", "Ajoute ton texte",
+          "rappelle-moi dans 10 min ", False),
+    Entry("Mon PC", "état pc", "Processeur, mémoire", "état pc"),
+    Entry("Mon PC", "bilan", "Temps par appli", "bilan"),
+    Entry("Mon PC", "vérifie les mises à jour", "Sans installer",
+          "vérifie les mises à jour"),
+    Entry("Mon PC", "mets à jour", "Installe tout", "mets à jour", False),
+    Entry("Voix", "silence", "Ne parle plus à voix haute", "silence"),
+    Entry("Voix", "parle", "Réactive sa voix", "parle"),
+    Entry("Voix", "apprends mon appel", "Ton « OK Luxion »",
+          "apprends mon appel"),
+    Entry("Luxion", "dors", "Met Luxion en veille", "dors"),
+    Entry("Luxion", "réveille-toi", "Sort de la veille", "réveille-toi"),
+    Entry("Luxion", "aide <sujet>", "Ouvre cette aide", "aide"),
+    Entry("Luxion", "quitte", "Ferme le programme", "quitte", False),
+]
+
+VOICE_HELP = ("À la voix : « OK Luxion » puis ton ordre · « Stop Luxion » pour le faire taire · "
+              "« Luxion, ferme-toi » pour la veille.")
+
+
+def search(query: str) -> list[Entry]:
+    """Entrées dont la catégorie, l'ordre ou la description contient la recherche."""
+    query = query.lower().strip()
+    return [e for e in ENTRIES
+            if query in f"{e.category} {e.usage} {e.description}".lower()]
+
+
+def suggest(text: str):
+    """L'ordre le plus proche d'une phrase incomprise, sinon None."""
+    words = text.lower().split()
+    if not words:
+        return None
+    first_words = {}
+    for entry in ENTRIES:
+        first_words.setdefault(entry.text.split()[0], entry)
+    close = difflib.get_close_matches(words[0], first_words, n=1, cutoff=0.7)
+    return first_words[close[0]] if close else None

@@ -1,12 +1,16 @@
-"""Panneau de contrôle : ordres, applications, mises à jour."""
-from PySide6.QtCore import QFileInfo, QPropertyAnimation, Qt, Signal
-from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QFileIconProvider, QFrame, QGridLayout, QHBoxLayout,
-                               QLabel, QLineEdit, QListWidget, QListWidgetItem,
-                               QPlainTextEdit, QPushButton, QTabWidget,
-                               QVBoxLayout, QWidget)
+"""Panneau de contrôle : discussion, aide, applications, mises à jour."""
+from datetime import datetime
 
-from ui.theme import STYLE
+from PySide6.QtCore import QFileInfo, QPropertyAnimation, Qt, Signal
+from PySide6.QtGui import QColor, QFont
+from PySide6.QtWidgets import (QFileIconProvider, QFrame, QHBoxLayout, QHeaderView,
+                               QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                               QPlainTextEdit, QPushButton, QScrollArea, QTabWidget,
+                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+
+from core import aide
+from ui.command_bar import OrderInput
+from ui.theme import ACCENT, LABELS, MUTED, STATES, STYLE
 
 
 class Panel(QWidget):
@@ -21,7 +25,7 @@ class Panel(QWidget):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setStyleSheet(STYLE)
-        self.resize(420, 500)
+        self.resize(460, 580)
         self.drag = None
 
         root = QVBoxLayout(self)
@@ -33,15 +37,23 @@ class Panel(QWidget):
 
         header = QHBoxLayout()
         header.addWidget(QLabel(name.upper(), objectName="titre"))
+        self.status = QLabel()
+        self.set_state("calme")
+        header.addWidget(self.status)
         header.addStretch()
         header.addWidget(self._button("✕", self.hide))
         box.addLayout(header)
 
+        self.name = name
         self.tabs = QTabWidget()
         box.addWidget(self.tabs)
-        self.tabs.addTab(self._home(name), "Accueil")
+        self.chat_page = self._chat(name)
+        self.help_page = self._help()
+        self.updates_page = self._updates()
+        self.tabs.addTab(self.chat_page, "Discussion")
+        self.tabs.addTab(self.help_page, "Aide")
         self.tabs.addTab(self._apps(), "Applications")
-        self.tabs.addTab(self._updates(), "Mises à jour")
+        self.tabs.addTab(self.updates_page, "Mises à jour")
 
         self.fade = QPropertyAnimation(self, b"windowOpacity", self)
         self.fade.setDuration(180)
@@ -53,28 +65,107 @@ class Panel(QWidget):
         button.clicked.connect(lambda: slot())
         return button
 
-    def _home(self, name):
+    def _chat(self, name):
         page = QWidget()
         box = QVBoxLayout(page)
-        self.log = QPlainTextEdit(readOnly=True)
-        box.addWidget(self.log)
-        grid = QGridLayout()
-        quick = [("📊 Mon bilan", "bilan"), ("💻 État du PC", "état pc"),
-                 ("📝 Mes notes", "notes"), ("🧭 Balade", "balade"),
-                 ("✋ Reste", "reste"), ("❔ Aide", "aide")]
-        for i, (label, order) in enumerate(quick):
-            grid.addWidget(self._button(label, lambda o=order: self.submitted.emit(o)),
-                           i // 3, i % 3)
-        box.addLayout(grid)
-        box.addWidget(self._button("🎙 Apprendre mon « OK Luxion »",
-                                   lambda: self.submitted.emit("apprends mon appel")))
+        self.scroll = QScrollArea(widgetResizable=True, objectName="discussion")
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        content = QWidget(objectName="messages")
+        self.messages = QVBoxLayout(content)
+        self.messages.addStretch()
+        self.scroll.setWidget(content)
+        # reste en bas quand un message arrive
+        bar = self.scroll.verticalScrollBar()
+        bar.rangeChanged.connect(lambda _, maximum: bar.setValue(maximum))
+        box.addWidget(self.scroll)
+
+        quick = [[("🔎 Chercher", "cherche ", False), ("📝 Noter", "note ", False),
+                  ("⏰ Rappel", "rappelle-moi dans 10 min ", False)],
+                 [("📊 Bilan", "bilan", True), ("💻 État PC", "état pc", True),
+                  ("🧭 Balade", "balade", True), ("✋ Reste", "reste", True)]]
+        for line in quick:
+            row = QHBoxLayout()
+            for label, order, run in line:
+                chip = self._button(label, lambda o=order, r=run: self._use(o, r))
+                chip.setObjectName("puce")
+                row.addWidget(chip)
+            box.addLayout(row)
+
         row = QHBoxLayout()
-        self.entry = QLineEdit(placeholderText=f"Un ordre pour {name}…")
-        self.entry.returnPressed.connect(self._send)
+        self.entry = OrderInput(f"Écris à {name}…")
+        self.entry.setToolTip("Entrée : envoyer · ↑ ↓ : anciens ordres")
+        self.entry.submitted.connect(self.submitted.emit)
         row.addWidget(self.entry)
-        row.addWidget(self._button("🎤", self.mic.emit))
+        send = self._button("➤", self.entry.send)
+        send.setToolTip("Envoyer")
+        row.addWidget(send)
+        mic = self._button("🎤", self.mic.emit)
+        mic.setToolTip("Parler sans dire « OK Luxion »")
+        row.addWidget(mic)
         box.addLayout(row)
         return page
+
+    def _help(self):
+        page = QWidget()
+        box = QVBoxLayout(page)
+        self.help_search = QLineEdit(placeholderText="Chercher un ordre (note, voix, pc…)")
+        self.help_search.textChanged.connect(self._fill_help)
+        box.addWidget(self.help_search)
+        self.help_tree = QTreeWidget()
+        self.help_tree.setColumnCount(2)
+        self.help_tree.setHeaderHidden(True)
+        self.help_tree.setIndentation(10)
+        self.help_tree.header().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.help_tree.itemActivated.connect(self._use_help)
+        box.addWidget(self.help_tree)
+        hint = QLabel("Double-clic pour utiliser un ordre.\n" + aide.VOICE_HELP, objectName="discret")
+        hint.setWordWrap(True)
+        box.addWidget(hint)
+        self._fill_help("")
+        return page
+
+    def _fill_help(self, query: str):
+        self.help_tree.clear()
+        groups = {}
+        for entry in aide.search(query):
+            group = groups.get(entry.category)
+            if group is None:
+                group = groups[entry.category] = QTreeWidgetItem(self.help_tree, [entry.category])
+                group.setFirstColumnSpanned(True)
+                group.setForeground(0, QColor(ACCENT))
+                group.setExpanded(True)
+            item = QTreeWidgetItem(group, [entry.usage, entry.description])
+            item.setForeground(1, QColor(MUTED))
+            item.setToolTip(0, entry.usage)
+            item.setToolTip(1, entry.description)
+            item.setData(0, Qt.UserRole, entry)
+        if not groups:
+            QTreeWidgetItem(self.help_tree, ["Aucun ordre trouvé"])
+
+    def _use_help(self, item):
+        entry = item.data(0, Qt.UserRole)
+        if entry:
+            self._use(entry.text, entry.run)
+
+    def _use(self, order: str, run: bool):
+        """Exécute un ordre, ou le met dans la saisie pour le compléter."""
+        self.tabs.setCurrentWidget(self.chat_page)
+        if run:
+            self.submitted.emit(order)
+        else:
+            self.entry.prefill(order)
+
+    def show_help(self, subject: str = ""):
+        subject = subject.strip()
+        self.help_search.setText(subject if aide.search(subject) else "")
+        self.tabs.setCurrentWidget(self.help_page)
+
+    def show_updates_tab(self):
+        self.tabs.setCurrentWidget(self.updates_page)
+
+    def set_state(self, state: str):
+        self.status.setText(f"● {LABELS[state]}")
+        self.status.setStyleSheet(f"color:{STATES[state]}; font-size:12px;")
 
     def _apps(self):
         page = QWidget()
@@ -113,13 +204,29 @@ class Panel(QWidget):
             item.setHidden(text.lower() not in item.text().lower())
 
     def add_line(self, who: str, text: str):
-        self.log.appendPlainText(f"{who} : {text}\n")
-
-    def _send(self):
-        text = self.entry.text().strip()
-        self.entry.clear()
-        if text:
-            self.submitted.emit(text)
+        mine = who == "Toi"
+        bubble = QLabel(text, self.messages.parentWidget(), objectName="moi" if mine else "lui")
+        bubble.setTextFormat(Qt.PlainText)
+        bubble.setWordWrap(True)
+        bubble.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        bubble.setToolTip(f"{who} · {datetime.now():%H:%M}")
+        # largeur selon le texte, pour que les messages courts restent compacts
+        bubble.ensurePolished()
+        metrics = bubble.fontMetrics()
+        widest = max(metrics.horizontalAdvance(line) for line in text.split("\n"))
+        bubble.setFixedWidth(min(320, widest + 28))
+        row = QHBoxLayout()
+        if mine:
+            row.addStretch()
+        row.addWidget(bubble)
+        if not mine:
+            row.addStretch()
+        holder = QWidget()
+        row.setContentsMargins(0, 0, 0, 0)
+        holder.setLayout(row)
+        self.messages.addWidget(holder)
+        if self.messages.count() > 101:  # 1 ressort + 100 messages
+            self.messages.takeAt(1).widget().deleteLater()
 
     def open_near(self, robot):
         area = robot.area()

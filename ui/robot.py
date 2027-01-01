@@ -14,7 +14,7 @@ FLAGS = Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
 
 
 class Bubble(QLabel):
-    """Barre de texte toujours affichée au-dessus de Luxion."""
+    """Barre au-dessus de Luxion : ce qu'il dit, jamais ce qu'il entend."""
 
     def __init__(self):
         super().__init__(None, FLAGS)
@@ -22,21 +22,40 @@ class Bubble(QLabel):
         self.setWordWrap(True)
         self.setFixedWidth(320)
         self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)  # ne vole pas le clavier
         self.message, self.state = "", "calme"
 
     def refresh(self):
         color = STATES[self.state]
-        text = html.escape(self.message).replace("\n", "<br>")
+        lines = self.message.split("\n")
+        if len(lines) > 7:  # le reste est dans la discussion
+            lines = lines[:6] + ["…"]
+        message = "\n".join(lines)
+        if len(message) > 300:
+            message = message[:300] + "…"
+        text = html.escape(message).replace("\n", "<br>")
         body = "#8a98b8" if self.state == "veille" else "#e8f6ff"
-        self.setStyleSheet(f"background:rgba(13,18,32,235); color:{body}; padding:10px 14px;"
-                           f"border:1px solid {color}; border-radius:14px; font-size:13px;")
+        self.setStyleSheet(f"color:{body}; padding:10px 14px; font-size:13px;")
         self.setText(f"<span style='color:{color}; font-size:11px'><b>● LUXION · "
                      f"{LABELS[self.state].upper()}</b></span><br>{text}")
         self.adjustSize()
+        self.update()
+
+    def paintEvent(self, e):
+        # une fenêtre transparente ne dessine pas le fond de sa feuille de style
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor(STATES[self.state]), 1))
+        p.setBrush(QColor(13, 18, 32, 240))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 14, 14)
+        p.end()
+        super().paintEvent(e)
 
 
 class Robot(QWidget):
     clicked = Signal()
+    right_clicked = Signal()
+    state_changed = Signal(str)
 
     def __init__(self, size: int, speed: int):
         super().__init__(None, FLAGS)
@@ -131,7 +150,9 @@ class Robot(QWidget):
                 self.move(here - self.drag_offset)
 
     def mouseReleaseEvent(self, e):
-        if e.button() == Qt.LeftButton:
+        if e.button() == Qt.RightButton:
+            self.right_clicked.emit()
+        elif e.button() == Qt.LeftButton:
             self.drag_offset = None
             if not self.dragged:
                 self.clicked.emit()
@@ -143,6 +164,7 @@ class Robot(QWidget):
         self.bubble.refresh()
         self.place_bubble()
         self.update()
+        self.state_changed.emit(state)
 
     # --- dessin (design original : drone à visière)
     def paintEvent(self, _):

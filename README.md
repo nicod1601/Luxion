@@ -7,14 +7,27 @@
 4. Clic droit sur l'icône près de l'horloge > « Lancer au démarrage ».
 
 ## Utilisation
-Glisse le drone pour le déplacer, clique dessus pour ouvrir le panneau.
+- Glisse le drone pour le déplacer.
+- Clic : ouvre le panneau (discussion, aide, applications, mises à jour).
+- Clic droit : barre de saisie rapide (Échap pour la fermer).
+- Dans la saisie : propositions pendant la frappe, ↑ ↓ pour les anciens ordres.
+- La barre au-dessus du drone affiche ce qu'il dit, pas ce qu'il entend.
+
+## Aide
+Écris « aide » ou « aide notes », ou ouvre l'onglet Aide. Double-clic sur un ordre pour l'utiliser.
+
+## Recherche Google
+« cherche les horaires du musée », « fais-moi une recherche sur les volcans »,
+ou « fais une recherche » : il demande alors quoi chercher.
+Les résultats s'ouvrent dans ton navigateur.
 
 ## Voix
 - « OK Luxion » puis ton ordre (dans les 8 s), ou « OK Luxion, lance code ».
 - « Stop Luxion » : il se tait.
 - « Luxion, ferme-toi » : veille. « OK Luxion » ou un clic le rallume.
 - Le micro reste ouvert (`"ecoute": false` pour le couper). Tout reste sur ton PC.
-- Un mot mal compris ? Ajoute-le dans `config.json` : `"alias": {"vé es code": "vscode"}`.
+- Un mot mal compris ? Mets `"afficher_entendu": true` dans `config.json` pour voir ce qu'il
+  entend, puis ajoute un alias : `"alias": {"vé es code": "vscode"}`.
 - Voix masculine : Windows « Microsoft Paul » (pack de langue français).
 
 ## Architecture
@@ -26,7 +39,7 @@ Glisse le drone pour le déplacer, clique dessus pour ouvrir le panneau.
 
 ## Données
 Nom des applications actives et durées, plus tes notes, dans `data/` sur ton PC.
-Rien n'est envoyé. L'observation se coupe depuis l'icône.
+Rien n'est envoyé, sauf le texte d'une recherche que tu demandes (à Google). L'observation se coupe depuis l'icône.
 
 ## Limites
 Les ordres sont des phrases prévues à l'avance (pas encore d'IA).

@@ -10,14 +10,14 @@ class Command:
 
 
 PATTERNS = [
-    (r"^(aide|help)$", "aide"),
+    (r"^(?:aide|help)(?:[- ]moi)?(?: (.+?))?\s*\??$", "aide"),
+    (r"^(?:qu'est[- ]ce que tu sais faire|que sais[- ]tu faire|tu sais faire quoi)\s*\??$", "aide"),
     (r"^viens(?: ici)?$", "venir"),
     (r"^va (?:en |au |à )?(haut|bas|gauche|droite|centre)$", "aller"),
     (r"^(?:reste|stop|pause)$", "rester"),
     (r"^(?:ferme[- ]toi|éteins[- ]toi|dors)$", "dormir"),
     (r"^(?:allume|réveille)[- ]toi$", "reveiller"),
     (r"^(?:balade|promène[- ]toi)$", "balade"),
-    (r"^cherche (.+)$", "chercher"),
     (r"^note (.+)$", "noter"),
     (r"^(?:mes )?notes$", "notes"),
     (r"^rappelle[- ]moi dans (\d+) ?min(?:utes?)? (.+)$", "rappel"),
@@ -35,12 +35,36 @@ PATTERNS = [
 ]
 
 
+# « cherche », « fais-moi une recherche », « google »…
+SEARCH = re.compile(
+    r"^(?:(?P<nom>(?:(?:fais|fait|faire|fasses|lances?|lancer)(?:[- ]moi)? )?(?:une )?recherche)"
+    r"|(?:re)?cherche[rsz]?(?:[- ]moi)?|google)(?![\w-])(?P<reste>.*)$", re.I)
+WHERE = r"(?:(?:sur|dans) (?:google|internet|le web|le net)|google)"
+
+
+def parse_search(text: str):
+    """Renvoie ce qu'il faut chercher (« » si rien n'est précisé), sinon None."""
+    match = SEARCH.match(text)
+    if not match:
+        return None
+    query = re.sub(rf"^\s*{WHERE}(?![\w-])", "", match["reste"], flags=re.I).strip()
+    if match["nom"]:  # « une recherche sur les chats » -> « les chats »
+        query = re.sub(r"^(?:sur|de|pour|à propos de)(?: |$)", "", query, flags=re.I)
+    query = re.sub(r"(?:^| )(?:sur|dans) (?:google|internet|le web|le net)$", "", query, flags=re.I)
+    return query.strip()
+
+
 def parse(text: str) -> Command:
     text = text.strip()
-    text = re.sub(r"^(?:(?:est[- ]ce que )?(?:tu )?peux(?:[- ]tu)?|je veux que tu) ", "", text, flags=re.I)
+    text = re.sub(r"^(?:(?:est[- ]ce que )?(?:tu )?(?:peux|pourrais)(?:[- ]tu)?"
+                  r"|je (?:veux|voudrais) que tu) (?:m'(?=ouvr)|me (?=fa|cherche|recherche|lance))?",
+                  "", text, flags=re.I)
     text = re.sub(r" (?:s'il te pla[iî]t|stp)$", "", text, flags=re.I)
+    query = parse_search(text)
+    if query is not None:
+        return Command("chercher", query)
     for pattern, action in PATTERNS:
         match = re.match(pattern, text, re.IGNORECASE)
         if match:
-            return Command(action, "|".join(match.groups()) if match.groups() else "")
+            return Command(action, "|".join(g or "" for g in match.groups()))
     return Command("inconnu", text)
