@@ -45,6 +45,19 @@ Rien n'est envoyé, sauf le texte d'une recherche que tu demandes (à Google). L
 Les ordres sont des phrases prévues à l'avance (pas encore d'IA).
 Les rappels sont sauvegardés et reviennent au redémarrage.
 
+## Écoute précise
+Après « OK Luxion », la phrase est relue par Whisper (sur ton PC). Relance `installer.bat`.
+`"precision"` : `small` (précis), `base` (plus léger et rapide) ou `non`.
+Whisper demande Python 3.14 ou plus ancien.
+
+## Discord
+`coupe mon micro`, `coupe le casque`, `va sur général sur discord`,
+`envoie à Paul que j'arrive`. Le message est préparé, tu appuies sur Entrée.
+Luxion affiche Discord et utilise ses raccourcis clavier, sans accès à ton compte.
+
+Aussi : `passe sur chrome`, `réduis tout`, `répète`, `parle plus vite`,
+et plusieurs ordres : « ouvre discord et monte le son ».
+
 ## Nouveautés
 - `météo à Rouen` (seul le nom de la ville est envoyé, à Open-Meteo).
 - `combien font 12 fois 7`, `quelle heure est-il`, `minuteur 5 minutes`.

@@ -59,9 +59,10 @@ class CommandBar(OrderInput):
     def __init__(self, name: str):
         super().__init__(f"Un ordre pour {name}… (aide)")
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.setAttribute(Qt.WA_TranslucentBackground)
         self.setFixedWidth(320)
         self.setStyleSheet("background:#171f33; color:#e8f6ff; padding:9px;"
-                           "border:2px solid #4fd1c5; font-size:14px;")
+                           "border:1px solid #4fd1c5; border-radius:14px; font-size:14px;")
 
     def open_near(self, robot):
         area = robot.area()

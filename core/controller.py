@@ -12,11 +12,16 @@ from PySide6.QtGui import QCursor, QGuiApplication
 from core.aide import suggest
 from core.commands import parse
 from core.config import DATA_DIR, ROOT
-from core.speech import SLEEP, STOP, clean, find_wake, normalize, words_to_digits
-from services import actions, apps, autostart, calc, files, media, reminders, selfupdate, updates
+from core.speech import (SLEEP, STOP, clean, find_wake, normalize, speakable, strip_punctuation,
+                         words_to_digits)
+from core.understand import SAFE, polish, split
+from services import (actions, apps, autostart, calc, files, media, reminders, selfupdate, updates,
+                      windows)
 from services.activity import ActivityTracker
+from services.discord import Discord
 from services.notes import Notes
 from services.presence import BreakWatch, idle_seconds
+from services.transcribe import Transcriber
 from services.voice import Listener, Speaker
 from services.weather import Weather
 from ui.cleanup import Cleanup
@@ -24,11 +29,6 @@ from ui.command_bar import CommandBar
 from ui.panel import Panel
 from ui.robot import Robot
 from ui.tray import Tray
-
-# Ce qu'une routine a le droit de faire : rien qui supprime ou installe
-ROUTINE_ACTIONS = {"ouvrir", "chercher", "aller", "balade", "rester", "venir", "concentration",
-                   "meteo", "heure", "date", "plus_fort", "moins_fort", "muet", "lecture"}
-
 
 class Controller:
     def __init__(self, app, config):
@@ -43,9 +43,15 @@ class Controller:
         self.search_until = 0.0  # il attend le texte d'une recherche
         self.apps = apps.scan()
         self.panel.set_apps(self.apps)
-        self.speaker = Speaker(config["voix"])
+        self.speaker = Speaker(config["voix"], float(config["debit"]))
+        self.last_said = ""
+        self.discord = Discord()
+        self.discord.done.connect(self.say)
         self.updates = updates.UpdateChecker()
-        self.listener = Listener()
+        transcriber = None
+        if config["precision"] != "non":
+            transcriber = Transcriber(config["precision"], self.apps)
+        self.listener = Listener(transcriber, self.is_for_me)
         self.asleep = False
         self.learning = 0  # essais restants pour apprendre « OK Luxion »
         self.calls_file = DATA_DIR / "appels.json"
@@ -117,7 +123,8 @@ class Controller:
             return
         self.robot.say(text)
         self.panel.add_line(self.config["nom"], text)
-        self.speaker.say(text if len(text) < 200 else "Voici le résultat.")
+        self.last_said = text
+        self.speaker.say(speakable(text))
 
     def order(self, text: str, voice: bool = False):
         if not voice:  # seul ce que tu écris apparaît dans la discussion
@@ -131,7 +138,19 @@ class Controller:
             if find_wake(said, self.calls) is not None or parse(text).action == "reveiller":
                 self.wake_up()
         else:
-            self.execute(text)
+            # une réponse attendue (recherche, confirmation) est gardée telle quelle
+            if time.monotonic() >= self.search_until and not self.cleanup.isVisible():
+                text = polish(text)
+                for part in split(text):
+                    self.execute(part)
+            else:
+                self.execute(text)
+
+    def is_for_me(self, text: str) -> bool:
+        """Décide si la seconde écoute vaut la peine (appelé par le fil audio)."""
+        said = clean(text)
+        addressed = time.monotonic() < self.awake_until or find_wake(said, self.calls) is not None
+        return addressed and not self.learning and not STOP.search(said) and not SLEEP.search(said)
 
     def open_panel(self):
         self.panel.open_near(self.robot)
@@ -166,7 +185,7 @@ class Controller:
             return
         self.robot.set_state("veille" if self.asleep else "ecoute" if listening else "calme")
 
-    def on_heard(self, text: str):
+    def on_heard(self, text: str, precise: str = ""):
         said = clean(text)
         if STOP.search(said) or SLEEP.search(said):
             self.order(said, voice=True)
@@ -188,6 +207,13 @@ class Controller:
                 self.robot.say(f"J'ai entendu : « {text} »")
             return  # pas adressé à Luxion
         self.awake_until = 0.0
+        if precise:  # meilleure transcription de la même phrase
+            better = clean(strip_punctuation(precise))
+            after = find_wake(better, self.calls)
+            if after is not None:
+                said = after or said
+            elif rest_of_order is None:
+                said = better
         self.order(normalize(said), voice=True)
         self.rest()
 
@@ -317,7 +343,7 @@ class Controller:
             return
         skipped = []
         for order in orders:
-            if parse(order).action in ROUTINE_ACTIONS:
+            if parse(order).action in SAFE:
                 self.execute(order)
             else:
                 skipped.append(order)
@@ -465,6 +491,28 @@ class Controller:
                 ctypes.windll.user32.LockWorkStation()
             except (AttributeError, OSError):
                 self.say("Impossible de verrouiller.")
+        elif cmd.action == "discord_micro":
+            self.discord.toggle_mic()
+        elif cmd.action == "discord_casque":
+            self.discord.toggle_deafen()
+        elif cmd.action == "discord_aller":
+            self.discord.go_to(cmd.arg)
+        elif cmd.action == "discord_message":
+            name, message = cmd.arg.split("|", 1)
+            self.discord.prepare(name, message[:1].upper() + message[1:])
+        elif cmd.action == "afficher":
+            window = windows.find(apps.canonical(cmd.arg, self.config["alias"]))
+            if not (window and windows.focus(window)):
+                self.say(f"Je ne vois pas de fenêtre « {cmd.arg} ».")
+        elif cmd.action == "bureau":
+            if not windows.show_desktop():
+                self.say("Je ne peux pas faire ça ici.")
+        elif cmd.action == "repeter":
+            if self.last_said:
+                self.say(self.last_said)
+        elif cmd.action in ("plus_vite", "moins_vite"):
+            self.speaker.change_rate(0.15 if cmd.action == "plus_vite" else -0.15)
+            self.say("Comme ça ?")
         elif cmd.action == "heure":
             self.say(f"Il est {datetime.now():%H:%M}.")
         elif cmd.action == "date":

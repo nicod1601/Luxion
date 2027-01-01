@@ -33,6 +33,24 @@ def words_to_digits(text: str) -> str:
                   "1", text)
 
 
+def strip_punctuation(text: str) -> str:
+    """Retire la ponctuation de Whisper, sans toucher aux nombres (2,5 ou 18:30)."""
+    text = re.sub(r"(?<!\d)[.,:]|[.,:](?!\d)|[!?;«»\"…]", " ", text)
+    return " ".join(text.split())
+
+
+def speakable(text: str, limit: int = 300) -> str:
+    """Texte agréable à entendre : ni liens ni symboles, et pas trop long."""
+    text = re.sub(r"https?://\S+", "un lien", text)
+    text = re.sub(r"[●«»…*_#|]|[\U0001F000-\U0001FAFF]", " ", text).replace("\n", ". ")
+    text = " ".join(text.replace(":.", ":").split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    end = max(cut.rfind(". "), cut.rfind("? "), cut.rfind("! "))
+    return (cut[:end + 1] if end > 60 else cut.rsplit(" ", 1)[0]) + " La suite est à l'écran."
+
+
 def normalize(text: str) -> str:
     text = text.lower().replace("-", " ").strip()
 

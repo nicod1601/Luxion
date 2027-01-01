@@ -1,4 +1,6 @@
 """Tableau de bord : jauges du PC et temps par application."""
+from pathlib import Path
+
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QWidget
@@ -21,13 +23,19 @@ class Dashboard(QWidget):
         self.timer.stop()
 
     def refresh(self):
+        self.gauges = []
         try:
             import psutil
-            self.gauges = [("Processeur", psutil.cpu_percent()),
-                           ("Mémoire", psutil.virtual_memory().percent),
-                           ("Disque", psutil.disk_usage(__file__).percent)]
-        except (ImportError, OSError):
-            self.gauges = []
+            # Windows veut un dossier (ici la racine du disque), pas un fichier
+            for label, read in (("Processeur", psutil.cpu_percent),
+                                ("Mémoire", lambda: psutil.virtual_memory().percent),
+                                ("Disque", lambda: psutil.disk_usage(Path(__file__).anchor).percent)):
+                try:
+                    self.gauges.append((label, read()))
+                except OSError:
+                    pass
+        except ImportError:
+            pass
         self.apps = self.tracker.top()
         self.update()
 
@@ -65,7 +73,7 @@ class Dashboard(QWidget):
             p.drawText(QRectF(8, y, bar - 70, 18), Qt.AlignVCenter, name.removesuffix(".exe"))
             p.setPen(QColor(MUTED))
             p.drawText(QRectF(8, y, bar, 18), Qt.AlignRight | Qt.AlignVCenter,
-                       f"{seconds // 3600} h {seconds % 3600 // 60:02d}")
+                       "< 1 min" if seconds < 60 else f"{seconds // 3600} h {seconds % 3600 // 60:02d}")
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(CARD))
             p.drawRoundedRect(QRectF(8, y + 22, bar, 8), 4, 4)

@@ -1,5 +1,6 @@
 """Temps passé par application, gardé en local (aucune frappe, aucune capture)."""
 import json
+import os
 from datetime import date, timedelta
 
 from core.config import DATA_DIR
@@ -19,7 +20,7 @@ def active_app():
     try:
         window = win32gui.GetForegroundWindow()
         _, pid = win32process.GetWindowThreadProcessId(window)
-        return psutil.Process(pid).name()
+        return None if pid == os.getpid() else psutil.Process(pid).name()
     except Exception:  # fenêtre fermée entre-temps, accès refusé...
         return None
 

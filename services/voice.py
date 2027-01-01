@@ -13,14 +13,16 @@ TOM = ROOT / "models" / "voix" / "fr_FR-tom-medium.onnx"
 
 
 class Listener(QThread):
-    heard = Signal(str)
+    heard = Signal(str, str)  # première écoute, écoute précise (ou « »)
     failed = Signal(str)
     stop_heard = Signal()
 
-    def __init__(self):
+    def __init__(self, transcriber=None, wants_precision=lambda text: False):
         super().__init__()
         self.muted = False
         self.model = None
+        self.transcriber = transcriber
+        self.wants_precision = wants_precision
 
     def run(self):
         try:
@@ -37,11 +39,15 @@ class Listener(QThread):
                                    channels=1,
                                    callback=lambda data, *_: chunks.put(bytes(data))):
                 was_muted = False
+                audio = bytearray()
                 while not self.isInterruptionRequested():
                     data = chunks.get(timeout=3)
                     if was_muted and not self.muted:
                         rec.Reset()  # oublie ce que Luxion vient de dire
+                        audio.clear()
                     was_muted = self.muted
+                    audio += data
+                    del audio[:-rate * 2 * 15]  # 15 s au plus, en mémoire seulement
                     final = rec.AcceptWaveform(data)
                     raw = rec.Result() if final else rec.PartialResult()
                     text = json.loads(raw).get("text" if final else "partial", "")
@@ -50,7 +56,12 @@ class Listener(QThread):
                             self.stop_heard.emit()
                             rec.Reset()
                     elif final and text:
-                        self.heard.emit(text)
+                        precise = ""
+                        if self.transcriber and self.wants_precision(text):
+                            precise = self.transcriber.text(bytes(audio), rate)
+                        self.heard.emit(text, precise)
+                    if final:
+                        audio.clear()
         except Exception as error:  # micro absent, bibliothèque manquante...
             self.failed.emit(f"Micro indisponible : {error}")
 
@@ -60,9 +71,10 @@ class Speaker(QObject):
     _state = Signal(bool)  # depuis le fil audio vers l'interface
     _fallback = Signal(str)
 
-    def __init__(self, enabled: bool):
+    def __init__(self, enabled: bool, rate: float = 1.0):
         super().__init__()
         self.enabled = enabled
+        self.rate = rate
         self.engine = None
         self.male = False
         self.piper = None
@@ -92,6 +104,7 @@ class Speaker(QObject):
             if self.engine:
                 if not self.male:
                     self.engine.setPitch(-0.6)  # secours : voix plus grave
+                self.engine.setRate(self.rate - 1)
                 self.engine.stateChanged.connect(
                     lambda s: self.speaking.emit(s == QTextToSpeech.State.Speaking))
         except (ImportError, RuntimeError):
@@ -104,7 +117,17 @@ class Speaker(QObject):
         if self.engine:
             self.engine.say(text)
 
+    def change_rate(self, step: float):
+        self.rate = min(1.6, max(0.7, self.rate + step))
+        if self.engine:
+            self.engine.setRate(self.rate - 1)
+
     def _run(self):
+        try:  # chargée d'avance : la première phrase part plus vite
+            from piper_tts import PiperVoice
+            self.piper = PiperVoice.load(TOM)
+        except Exception as error:
+            print(f"Voix Tom pas encore chargée : {error}")
         while True:
             generation, text = self.texts.get()
             if generation != self.generation:
@@ -120,9 +143,10 @@ class Speaker(QObject):
 
     def _play(self, generation: int, text: str):
         import sounddevice as sd
-        from piper_tts import PiperVoice
+        from piper_tts import PiperVoice, SynthesisConfig
         self.piper = self.piper or PiperVoice.load(TOM)
-        for chunk in self.piper.synthesize(text):
+        speed = SynthesisConfig(length_scale=1 / self.rate)
+        for chunk in self.piper.synthesize(text, syn_config=speed):
             data, step = chunk.audio_int16_bytes, chunk.sample_rate // 10 * 2
             with sd.RawOutputStream(samplerate=chunk.sample_rate, channels=1,
                                     dtype="int16") as out:

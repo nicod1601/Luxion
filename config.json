@@ -9,6 +9,8 @@
   "alias": {},
   "diagnostic": true,
   "ville": "",
+  "precision": "small",
+  "debit": 1.0,
   "routines": {
     "travail": ["ouvre vscode", "ouvre discord", "concentration 50"],
     "détente": ["ouvre youtube.com", "va à gauche"]
