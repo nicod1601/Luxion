@@ -79,6 +79,12 @@ et plusieurs ordres : « ouvre discord et monte le son ».
 `ouvre téléchargements`, `éteins le pc dans 30 min`, `annule l'extinction`.
 Fermer, éteindre, redémarrer et mettre en veille demandent ton accord.
 
+## Test du micro
+Onglet **Micro** (ou `teste mon micro`) : niveau sonore, ce que Luxion comprend et choix du micro.
+Pendant le test, aucun ordre n'est exécuté. Il s'arrête seul après 30 s.
+
+Discord trop rapide pour ton PC ? Mets `"lenteur_discord": 1.5` dans `config.json`.
+
 ## Nouveautés
 - `météo à Rouen` (seul le nom de la ville est envoyé, à Open-Meteo).
 - `combien font 12 fois 7`, `quelle heure est-il`, `minuteur 5 minutes`.

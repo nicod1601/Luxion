@@ -1,5 +1,5 @@
 """Onglet Discord : les amis d'un côté, les serveurs et leurs salons de l'autre."""
-from PySide6.QtCore import QStandardPaths, Qt, Signal
+from PySide6.QtCore import QStandardPaths, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QComboBox, QCompleter, QFileDialog, QHBoxLayout,
                                QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit,
                                QPushButton, QTabWidget, QTreeWidget, QTreeWidgetItem,
@@ -24,7 +24,9 @@ class ContactsTab(QWidget):
         self.contacts = contacts
         box = QVBoxLayout(self)
         self.search = QLineEdit(placeholderText="Chercher…")
-        self.search.textChanged.connect(self.refresh)
+        # attend la fin de la frappe : la liste peut être longue
+        self.typing = QTimer(self, singleShot=True, interval=150, timeout=self.refresh)
+        self.search.textChanged.connect(lambda _: self.typing.start())
         box.addWidget(self.search)
         self.views = QTabWidget()
         box.addWidget(self.views)

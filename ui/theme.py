@@ -15,7 +15,7 @@ QLineEdit:focus {{ border-color:{ACCENT}; }}
 QPushButton {{ background:{CARD}; border:1px solid {LINE}; border-radius:10px; padding:8px 12px; }}
 QPushButton:hover {{ border-color:{ACCENT}; background:#1f2a45; }}
 QTabWidget::pane {{ border:0; }}
-QTabBar::tab {{ color:{MUTED}; padding:8px 14px; border-bottom:2px solid transparent; }}
+QTabBar::tab {{ color:{MUTED}; padding:8px 8px; border-bottom:2px solid transparent; }}
 QTabBar::tab:selected {{ color:{TEXT}; border-bottom:2px solid {ACCENT}; }}
 QListWidget::item {{ padding:5px; border-radius:6px; }}
 QListWidget::item:selected {{ background:#243253; }}
@@ -28,6 +28,8 @@ QLabel#lui {{ background:#243253; border-radius:10px; padding:7px 10px; }}
 QLabel#moi {{ background:#1d5b5a; border-radius:10px; padding:7px 10px; }}
 QLabel#discret {{ color:{MUTED}; font-size:12px; }}
 QPushButton#puce {{ padding:5px 8px; font-size:12px; }}
+QProgressBar {{ background:{CARD}; border:1px solid {LINE}; border-radius:8px; }}
+QProgressBar::chunk {{ background:{ACCENT}; border-radius:7px; }}
 QScrollBar:vertical {{ background:transparent; width:8px; }}
 QScrollBar::handle:vertical {{ background:{LINE}; border-radius:4px; min-height:24px; }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height:0; }}

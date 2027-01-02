@@ -42,6 +42,7 @@ PATTERNS = [
     (r"^(?:mes |liste (?:mes )?)amis(?: discord)?$", "amis"),
     (r"^(?:les |liste les )?salons (?:de|du serveur|sur(?: le serveur)?) (.+)$", "salons"),
     (r"^ajoute (le serveur|le salon|mon ami|mon amie) (.+)$", "ajouter_type"),
+    (r"^(?:teste?[rz]? (?:mon |le )?micro|test (?:du |de mon )?micro|(?:est[- ]ce que )?tu m'entends)\s*\??$", "test_micro"),
     (r"^(?:coupe|remets?|active|d[ée]sactive)(?:[- ]moi)? (?:mon |le )?micro(?: (?:sur |de )?discord)?$", "discord_micro"),
     (r"^(?:(?:coupe|remets?|active|d[ée]sactive) (?:mon |le )?casque|(?:mode )?sourdine)(?: (?:sur |de )?discord)?$", "discord_casque"),
     (r"^(?:envoie|[ée]cris|pr[ée]pare)(?: un)?(?: message)?(?: sur discord)? (?:à|au(?= salon| canal)) (.+?)(?: sur discord)? ?(?::| que | pour (?:lui )?dire(?: que)? )\s*(.+)$", "discord_message"),

@@ -1,5 +1,7 @@
 """Voix : reconnaissance locale (Vosk) et synthèse vocale du système."""
+import array
 import json
+import math
 import queue
 import threading
 
@@ -12,14 +14,44 @@ MODEL_DIR = ROOT / "models" / "fr"
 TOM = ROOT / "models" / "voix" / "fr_FR-tom-medium.onnx"
 
 
+def volume(data: bytes) -> int:
+    """Niveau sonore de 0 à 100 d'un bloc audio 16 bits."""
+    samples = array.array("h", data)
+    if not samples:
+        return 0
+    loudness = (sum(s * s for s in samples) / len(samples)) ** 0.5 / 32768
+    # échelle en décibels : -60 dB -> 0, -10 dB -> 100
+    return max(0, min(100, int((20 * math.log10(loudness + 1e-9) + 60) * 2)))
+
+
+def microphones(sd) -> list:
+    """Noms des micros, sans doublons (Windows les liste une fois par pilote)."""
+    hostapi = sd.query_devices(kind="input")["hostapi"]
+    return list(dict.fromkeys(d["name"] for d in sd.query_devices()
+                              if d["max_input_channels"] > 0 and d["hostapi"] == hostapi))
+
+
+def find_device(sd, name: str):
+    """Numéro du micro choisi, ou None pour celui de Windows."""
+    if not name:
+        return None
+    hostapi = sd.query_devices(kind="input")["hostapi"]
+    return next((i for i, d in enumerate(sd.query_devices()) if d["name"] == name
+                 and d["max_input_channels"] > 0 and d["hostapi"] == hostapi), None)
+
+
 class Listener(QThread):
     heard = Signal(str, str)  # première écoute, écoute précise (ou « »)
     failed = Signal(str)
     stop_heard = Signal()
+    level = Signal(int)     # volume 0-100, seulement pendant un test
+    partial = Signal(str)   # ce qui est en train d'être compris, pendant un test
 
     def __init__(self, transcriber=None, wants_precision=lambda text: False):
         super().__init__()
         self.muted = False
+        self.testing = False
+        self.device = ""  # nom du micro ; vide : celui de Windows
         self.model = None
         self.transcriber = transcriber
         self.wants_precision = wants_precision
@@ -32,11 +64,12 @@ class Listener(QThread):
                 raise RuntimeError("modèle absent, relance installer.bat")
             vosk.SetLogLevel(-1)
             self.model = self.model or vosk.Model(str(MODEL_DIR))
-            rate = int(sd.query_devices(kind="input")["default_samplerate"])
+            device = find_device(sd, self.device)
+            rate = int(sd.query_devices(device, "input")["default_samplerate"])
             rec = vosk.KaldiRecognizer(self.model, rate)
             chunks = queue.Queue()
             with sd.RawInputStream(samplerate=rate, blocksize=rate // 4, dtype="int16",
-                                   channels=1,
+                                   channels=1, device=device,
                                    callback=lambda data, *_: chunks.put(bytes(data))):
                 was_muted = False
                 audio = bytearray()
@@ -46,11 +79,15 @@ class Listener(QThread):
                         rec.Reset()  # oublie ce que Luxion vient de dire
                         audio.clear()
                     was_muted = self.muted
+                    if self.testing:
+                        self.level.emit(volume(data))
                     audio += data
                     del audio[:-rate * 2 * 15]  # 15 s au plus, en mémoire seulement
                     final = rec.AcceptWaveform(data)
                     raw = rec.Result() if final else rec.PartialResult()
                     text = json.loads(raw).get("text" if final else "partial", "")
+                    if self.testing and not final:
+                        self.partial.emit(text)
                     if self.muted:  # pendant qu'il parle, seul « stop » compte
                         if STOP.search(clean(text)):
                             self.stop_heard.emit()

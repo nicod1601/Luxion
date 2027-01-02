@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QFileIconProvider, QFrame, QHBoxLayout, QHeaderVi
 
 from core import aide
 from ui.dashboard import Dashboard
+from ui.mic_tab import MicTab
 from ui.command_bar import OrderInput
 from ui.contacts_tab import ContactsTab
 from ui.theme import ACCENT, LABELS, MUTED, STATES, STYLE
@@ -57,9 +58,11 @@ class Panel(QWidget):
         self.tabs.addTab(self.dashboard, "Tableau")
         self.contacts = ContactsTab(contacts)
         self.tabs.addTab(self.contacts, "Discord")
+        self.mic_test = MicTab()
+        self.tabs.addTab(self.mic_test, "Micro")
         self.tabs.addTab(self.help_page, "Aide")
         self.tabs.addTab(self._apps(), "Applis")
-        self.tabs.addTab(self.updates_page, "Mises à jour")
+        self.tabs.addTab(self.updates_page, "MàJ")
 
         self.fade = QPropertyAnimation(self, b"windowOpacity", self)
         self.fade.setDuration(180)
@@ -176,6 +179,9 @@ class Panel(QWidget):
         if name:
             self.contacts.name.setEditText(name)
             self.contacts.message.setFocus()
+
+    def show_mic_test(self):
+        self.tabs.setCurrentWidget(self.mic_test)
 
     def show_updates_tab(self):
         self.tabs.setCurrentWidget(self.updates_page)

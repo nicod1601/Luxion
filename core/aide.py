@@ -54,6 +54,7 @@ ENTRIES = [
     Entry("Mon PC", "annule l'extinction", "Annule l'arrêt", "annule l'extinction"),
     Entry("Mon PC", "mets le pc en veille", "Après ton accord", "mets le pc en veille", False),
     Entry("Pratique", "ouvre téléchargements", "Ouvre un dossier", "ouvre téléchargements"),
+    Entry("Voix", "teste mon micro", "Vérifie qu'il t'entend", "teste mon micro"),
     Entry("Voix", "répète", "Redit la dernière phrase", "répète"),
     Entry("Voix", "parle plus vite", "Aussi : plus lentement", "parle plus vite"),
     Entry("Déplacement", "viens", "Vient vers la souris", "viens"),

@@ -24,7 +24,7 @@ from services.discord import Discord
 from services.notes import Notes
 from services.presence import BreakWatch, idle_seconds
 from services.transcribe import Transcriber
-from services.voice import Listener, Speaker
+from services.voice import Listener, Speaker, microphones
 from services.weather import Weather
 from ui.cleanup import Cleanup
 from ui.command_bar import CommandBar
@@ -63,7 +63,7 @@ class Controller:
         self.panel.set_apps(self.apps)
         self.speaker = Speaker(config["voix"], float(config["debit"]))
         self.last_said = ""
-        self.discord = Discord()
+        self.discord = Discord(float(config["lenteur_discord"]))
         self.discord.done.connect(self.discord_done)
         self.discord.step.connect(self.show_step)
         self.panel.contacts.send.connect(self.send_now)
@@ -76,6 +76,11 @@ class Controller:
             names = [c["name"] for c in sorted(self.contacts.items, key=lambda c: -c["uses"])[:20]]
             transcriber = Transcriber(config["precision"], names + list(self.apps))
         self.listener = Listener(transcriber, self.is_for_me)
+        self.mic_file = DATA_DIR / "micro.txt"
+        try:
+            self.listener.device = self.mic_file.read_text(encoding="utf-8").strip()
+        except OSError:
+            pass
         self.asleep = False
         self.learning = 0  # essais restants pour apprendre « OK Luxion »
         self.calls_file = DATA_DIR / "appels.json"
@@ -114,6 +119,12 @@ class Controller:
         self.listener.finished.connect(self.rest)
         self.speaker.speaking.connect(self.on_speaking)
         app.aboutToQuit.connect(self.stop_voice)
+        mic = self.panel.mic_test
+        mic.start.connect(self.start_mic_test)
+        mic.stop.connect(self.stop_mic_test)
+        mic.device_chosen.connect(self.choose_microphone)
+        self.listener.level.connect(mic.set_level)
+        self.listener.partial.connect(mic.show_heard)
         self.tray.toggle_autostart.connect(autostart.set_enabled)
         self.tray.toggle_watch.connect(self.set_watch)
         self.tray.quit.connect(app.quit)
@@ -254,6 +265,8 @@ class Controller:
     def is_for_me(self, text: str) -> bool:
         """Décide si la seconde écoute vaut la peine (appelé par le fil audio)."""
         said = clean(text)
+        if self.listener.testing:
+            return True  # le test montre aussi l'écoute précise
         addressed = time.monotonic() < self.awake_until or find_wake(said, self.calls) is not None
         return addressed and not self.learning and not STOP.search(said) and not SLEEP.search(said)
 
@@ -268,6 +281,40 @@ class Controller:
 
     def on_click(self):
         self.wake_up() if self.asleep else self.open_panel()
+
+    # --- test du micro
+    def start_mic_test(self):
+        self.list_microphones()
+        self.panel.mic_test.begin()
+        self.listener.testing = True
+        if not self.listener.isRunning():
+            self.listener.start()
+
+    def stop_mic_test(self):
+        self.listener.testing = False
+        self.panel.mic_test.end()
+        if not self.config["ecoute"] and self.listener.isRunning():
+            self.listener.requestInterruption()  # micro fermé comme avant le test
+
+    def list_microphones(self):
+        try:
+            import sounddevice
+            names = microphones(sounddevice)
+        except Exception:  # pas de micro ou bibliothèque absente
+            names = []
+        self.panel.mic_test.set_devices(names, self.listener.device)
+
+    def choose_microphone(self, name: str):
+        self.listener.device = name
+        self.mic_file.write_text(name, encoding="utf-8")
+        testing = self.listener.testing
+        if self.listener.isRunning():
+            self.listener.requestInterruption()
+            self.listener.wait(4000)
+        if testing:
+            self.start_mic_test()
+        elif self.config["ecoute"]:
+            self.listener.start()
 
     def listen(self):
         if self.asleep:
@@ -298,6 +345,10 @@ class Controller:
 
     def on_heard(self, text: str, precise: str = ""):
         said = clean(text)
+        if self.listener.testing:  # pendant un test, rien n'est exécuté
+            self.panel.mic_test.show_heard(precise or text, final=True,
+                                           woke=find_wake(said, self.calls) is not None)
+            return
         if STOP.search(said) or SLEEP.search(said):
             self.order(said, voice=True)
             return
@@ -391,6 +442,8 @@ class Controller:
         self.say(" ".join(["Me revoilà."] + missed))
 
     def on_voice_error(self, message: str):
+        self.listener.testing = False
+        self.panel.mic_test.end("❌ " + message)
         self.say(message)
 
     def on_speaking(self, active: bool):
@@ -671,6 +724,10 @@ class Controller:
                 ctypes.windll.user32.LockWorkStation()
             except (AttributeError, OSError):
                 self.say("Impossible de verrouiller.")
+        elif cmd.action == "test_micro":
+            self.open_panel()
+            self.panel.show_mic_test()
+            self.start_mic_test()
         elif cmd.action == "discord_micro":
             self.discord.toggle_mic()
         elif cmd.action == "discord_casque":

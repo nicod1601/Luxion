@@ -5,6 +5,7 @@ ajoutes, et l'export officiel « Mes données » de Discord. Aucun message n'est
 et ton compte n'est jamais utilisé.
 """
 import difflib
+import functools
 import json
 import re
 import unicodedata
@@ -13,6 +14,7 @@ import zipfile
 from core.config import DATA_DIR
 
 
+@functools.lru_cache(maxsize=50_000)
 def norm(text: str) -> str:
     plain = unicodedata.normalize("NFKD", text.casefold()).replace("-", " ").replace("_", " ")
     return " ".join("".join(c for c in plain if c.isalnum() or c.isspace()).split())
@@ -143,9 +145,9 @@ class Contacts:
         parsed = parse_title(title)
         if parsed:
             kind, name, server = parsed
-            before = json.dumps(self.items)
+            before = (len(self.items), sum(bool(c["server"]) for c in self.items))
             self.add(name, kind, server=server, save=False)
-            if json.dumps(self.items) != before:
+            if (len(self.items), sum(bool(c["server"]) for c in self.items)) != before:
                 self.save()
 
     def import_package(self, path: str) -> int:
