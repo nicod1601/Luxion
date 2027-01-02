@@ -124,6 +124,7 @@ class Controller:
         mic.stop.connect(self.stop_mic_test)
         mic.device_chosen.connect(self.choose_microphone)
         self.listener.level.connect(mic.set_level)
+        self.listener.status.connect(self.on_voice_status)
         self.listener.partial.connect(mic.show_heard)
         self.tray.toggle_autostart.connect(autostart.set_enabled)
         self.tray.toggle_watch.connect(self.set_watch)
@@ -440,6 +441,10 @@ class Controller:
         self.rest()
         missed, self.missed = self.missed, []
         self.say(" ".join(["Me revoilà."] + missed))
+
+    def on_voice_status(self, message: str):
+        self.panel.mic_test.notice(message)
+        self.say(message)
 
     def on_voice_error(self, message: str):
         self.listener.testing = False

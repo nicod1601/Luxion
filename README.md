@@ -85,6 +85,9 @@ Pendant le test, aucun ordre n'est exécuté. Il s'arrête seul après 30 s.
 
 Discord trop rapide pour ton PC ? Mets `"lenteur_discord": 1.5` dans `config.json`.
 
+« Failed to create a model » : Luxion répare le modèle vocal seul (connexion nécessaire) et
+contourne les chemins avec accents.
+
 ## Nouveautés
 - `météo à Rouen` (seul le nom de la ville est envoyé, à Open-Meteo).
 - `combien font 12 fois 7`, `quelle heure est-il`, `minuteur 5 minutes`.

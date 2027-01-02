@@ -65,6 +65,11 @@ class MicTab(QWidget):
             return "⚠️ Je t'entends, mais très bas. Rapproche le micro ou monte son volume."
         return "✅ Je t'entends bien."
 
+    def notice(self, message: str):
+        self.verdict.setText(message)
+        if self.testing:
+            self.timer.start()  # la préparation ne compte pas dans les 30 s
+
     def set_level(self, value: int):
         if self.testing:
             self.peak = max(self.peak, value)

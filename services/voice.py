@@ -9,8 +9,8 @@ from PySide6.QtCore import QLocale, QObject, QThread, Signal
 
 from core.config import ROOT
 from core.speech import STOP, clean
+from services import speech_model
 
-MODEL_DIR = ROOT / "models" / "fr"
 TOM = ROOT / "models" / "voix" / "fr_FR-tom-medium.onnx"
 
 
@@ -44,6 +44,7 @@ class Listener(QThread):
     heard = Signal(str, str)  # première écoute, écoute précise (ou « »)
     failed = Signal(str)
     stop_heard = Signal()
+    status = Signal(str)    # préparation ou réparation du modèle
     level = Signal(int)     # volume 0-100, seulement pendant un test
     partial = Signal(str)   # ce qui est en train d'être compris, pendant un test
 
@@ -60,10 +61,8 @@ class Listener(QThread):
         try:
             import sounddevice as sd
             import vosk
-            if not MODEL_DIR.exists():
-                raise RuntimeError("modèle absent, relance installer.bat")
             vosk.SetLogLevel(-1)
-            self.model = self.model or vosk.Model(str(MODEL_DIR))
+            self.model = self.model or speech_model.load(vosk.Model, self.status.emit)
             device = find_device(sd, self.device)
             rate = int(sd.query_devices(device, "input")["default_samplerate"])
             rec = vosk.KaldiRecognizer(self.model, rate)
