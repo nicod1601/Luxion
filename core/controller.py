@@ -225,6 +225,7 @@ class Controller:
             self.missed.append(text)
             return
         self.robot.say(text)
+        self.keep_confirm_on_top()
         self.panel.add_line(self.config["nom"], text)
         self.last_said = text
         self.speaker.say(speakable(text))
@@ -258,6 +259,12 @@ class Controller:
 
     def open_panel(self):
         self.panel.open_near(self.robot)
+        self.keep_confirm_on_top()
+
+    def keep_confirm_on_top(self):
+        """La question « oui / non » ne doit jamais être cachée."""
+        if self.confirm.isVisible():
+            self.confirm.raise_()
 
     def on_click(self):
         self.wake_up() if self.asleep else self.open_panel()

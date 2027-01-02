@@ -1,5 +1,5 @@
 """Carte « oui / non » avant toute action qui compte."""
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QRect, Qt, QTimer, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from ui.theme import STYLE
@@ -40,10 +40,16 @@ class Confirm(QWidget):
         self.title.setText(title)
         self.body.setText(body)
         self.adjustSize()
+        # au milieu de l'écran, et sous la bulle si elle s'y trouve
         area = near.area()
-        x = max(area.left(), min(near.x() - 100, area.right() - self.width()))
-        y = max(area.top(), min(near.y() + near.height(), area.bottom() - self.height()))
-        self.move(x, y)
+        spot = QRect(0, 0, self.width(), self.height())
+        spot.moveCenter(area.center())
+        bubble = near.bubble.geometry()
+        if near.bubble.isVisible() and spot.intersects(bubble):
+            below = bubble.bottom() + 10
+            above = bubble.top() - spot.height() - 10
+            spot.moveTop(below if below + spot.height() <= area.bottom() else max(area.top(), above))
+        self.move(spot.topLeft())
         self.show()
         self.raise_()
         self.timer.start()

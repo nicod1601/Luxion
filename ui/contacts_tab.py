@@ -1,9 +1,11 @@
 """Onglet Discord : les amis d'un côté, les serveurs et leurs salons de l'autre."""
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QComboBox, QCompleter, QFileDialog, QHBoxLayout, QInputDialog,
+from PySide6.QtCore import QStandardPaths, Qt, Signal
+from PySide6.QtWidgets import (QComboBox, QCompleter, QFileDialog, QHBoxLayout,
                                QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit,
                                QPushButton, QTabWidget, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
+
+from ui.inline_form import InlineForm
 
 
 def _button(row, label, slot):
@@ -26,6 +28,9 @@ class ContactsTab(QWidget):
         box.addWidget(self.search)
         self.views = QTabWidget()
         box.addWidget(self.views)
+        self.form = InlineForm()
+        box.addWidget(self.form)
+        self.views.currentChanged.connect(lambda _: self.form.cancel())
 
         page, layout = QWidget(), None
         layout = QVBoxLayout(page)
@@ -132,19 +137,19 @@ class ContactsTab(QWidget):
         found = self.contacts.matches(text, "ami")
         return found[0] if len(found) == 1 else None
 
-    def _ask(self, question: str) -> str:
-        text, ok = QInputDialog.getText(self, "Discord", question)
-        return text.strip() if ok else ""
+    def _add(self, name: str, kind: str, server: str = ""):
+        if self.contacts.add(name, kind, server=server):
+            self.search.clear()  # pour que le nouveau soit visible
+            self.refresh()
+            self.imported.emit(f"J'ai ajouté {name}.")
+        else:
+            self.imported.emit("Ce nom ne convient pas.")
 
     def add_friend(self):
-        if name := self._ask("Pseudo de ton ami :"):
-            self.contacts.add(name.lstrip("@"), "ami")
-            self.refresh()
+        self.form.ask("Pseudo de ton ami :", lambda n: self._add(n.lstrip("@"), "ami"))
 
     def add_server(self):
-        if name := self._ask("Nom du serveur :"):
-            self.contacts.add(name, "serveur")
-            self.refresh()
+        self.form.ask("Nom du serveur :", lambda n: self._add(n, "serveur"))
 
     def add_channel(self):
         item = self.tree.currentItem()
@@ -153,9 +158,8 @@ class ContactsTab(QWidget):
             self.imported.emit("Choisis d'abord le serveur dans la liste.")
             return
         server = chosen["name"] if chosen["kind"] == "serveur" else chosen["server"]
-        if name := self._ask(f"Nom du salon dans {server} :"):
-            self.contacts.add(name.lstrip("#"), "salon", server=server)
-            self.refresh()
+        self.form.ask(f"Nom du salon dans {server} :",
+                      lambda n: self._add(n.lstrip("#"), "salon", server))
 
     def submit(self):
         message = " ".join(self.message.toPlainText().split())
@@ -166,7 +170,17 @@ class ContactsTab(QWidget):
             self.send.emit(dict(contact), message)
 
     def import_file(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Export Discord (package.zip)", "", "Zip (*.zip)")
+        # le panneau reste toujours devant : on le cache le temps de choisir le fichier
+        panel = self.window()
+        panel.hide()
+        try:
+            path, _ = QFileDialog.getOpenFileName(
+                None, "Export Discord (package.zip)",
+                QStandardPaths.writableLocation(QStandardPaths.DownloadLocation), "Zip (*.zip)")
+        finally:
+            panel.show()
+            panel.raise_()
+            panel.activateWindow()
         if not path:
             return
         try:
