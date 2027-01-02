@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QFileIconProvider, QFrame, QHBoxLayout, QHeaderVi
 from core import aide
 from ui.dashboard import Dashboard
 from ui.command_bar import OrderInput
+from ui.contacts_tab import ContactsTab
 from ui.theme import ACCENT, LABELS, MUTED, STATES, STYLE
 
 
@@ -22,11 +23,11 @@ class Panel(QWidget):
     install_updates = Signal()
     windows_update = Signal()
 
-    def __init__(self, name: str, tracker):
+    def __init__(self, name: str, tracker, contacts):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setStyleSheet(STYLE)
-        self.resize(500, 600)
+        self.resize(560, 620)
         self.drag = None
 
         root = QVBoxLayout(self)
@@ -54,6 +55,8 @@ class Panel(QWidget):
         self.tabs.addTab(self.chat_page, "Discussion")
         self.dashboard = Dashboard(tracker)
         self.tabs.addTab(self.dashboard, "Tableau")
+        self.contacts = ContactsTab(contacts)
+        self.tabs.addTab(self.contacts, "Contacts")
         self.tabs.addTab(self.help_page, "Aide")
         self.tabs.addTab(self._apps(), "Applis")
         self.tabs.addTab(self.updates_page, "Mises à jour")
@@ -165,6 +168,12 @@ class Panel(QWidget):
 
     def show_dashboard(self):
         self.tabs.setCurrentWidget(self.dashboard)
+
+    def show_contacts(self, name: str = ""):
+        self.tabs.setCurrentWidget(self.contacts)
+        if name:
+            self.contacts.name.setEditText(name)
+            self.contacts.message.setFocus()
 
     def show_updates_tab(self):
         self.tabs.setCurrentWidget(self.updates_page)

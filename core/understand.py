@@ -12,7 +12,7 @@ CHAIN = re.compile(r"[ ,]+(?:et puis|et ensuite|puis|ensuite|et)\s+", re.I)
 SAFE = {"ouvrir", "chercher", "aller", "balade", "rester", "venir", "concentration", "meteo",
         "heure", "date", "plus_fort", "moins_fort", "muet", "lecture", "suivant", "precedent",
         "capture", "tableau", "bilan", "etat", "afficher", "bureau", "discord_aller",
-        "discord_micro", "discord_casque"}
+        "discord_micro", "discord_casque", "placer", "agrandir", "reduire", "contacts"}
 
 # Phrases de référence pour rattraper un mot mal entendu
 KNOWN = ("quelle heure est-il", "monte le son", "baisse le son", "coupe le son",

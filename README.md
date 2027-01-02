@@ -58,6 +58,20 @@ Luxion affiche Discord et utilise ses raccourcis clavier, sans accès à ton com
 Aussi : `passe sur chrome`, `réduis tout`, `répète`, `parle plus vite`,
 et plusieurs ordres : « ouvre discord et monte le son ».
 
+## Contacts et messages
+- Onglet **Contacts** : recherche, destinataire, message, bouton Envoyer.
+- À la voix : « envoie à Paul que j'arrive », puis « oui ».
+- Il apprend les conversations que tu ouvres (option « Observer mon activité »).
+- Pour tout avoir : Discord > Paramètres > Données et confidentialité > Demander mes données,
+  puis bouton « Importer » (seule la liste des conversations est lue).
+- `surnom de paulo_93 est Paul` : Luxion comprend le surnom et peut vérifier le destinataire.
+- Les contacts restent dans `data/contacts.json`, non envoyé sur GitHub.
+
+## Fenêtres et PC
+`mets chrome à gauche`, `agrandis code`, `réduis discord`, `ferme brave`, `écris bonjour`,
+`ouvre téléchargements`, `éteins le pc dans 30 min`, `annule l'extinction`.
+Fermer, éteindre, redémarrer et mettre en veille demandent ton accord.
+
 ## Nouveautés
 - `météo à Rouen` (seul le nom de la ville est envoyé, à Open-Meteo).
 - `combien font 12 fois 7`, `quelle heure est-il`, `minuteur 5 minutes`.

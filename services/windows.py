@@ -11,7 +11,7 @@ except ImportError:
     win32gui = None
 
 VK = {"ctrl": 0x11, "shift": 0x10, "alt": 0x12, "win": 0x5B, "enter": 0x0D,
-      "d": 0x44, "k": 0x4B, "m": 0x4D, "v": 0x56}
+      "a": 0x41, "d": 0x44, "k": 0x4B, "left": 0x25, "up": 0x26, "right": 0x27, "m": 0x4D, "v": 0x56}
 
 
 def _process(window) -> str:
@@ -23,6 +23,34 @@ def _process(window) -> str:
 
 def current():
     return win32gui.GetForegroundWindow() if win32gui else None
+
+
+def title(window) -> str:
+    return win32gui.GetWindowText(window) if win32gui and window else ""
+
+
+def program(window) -> str:
+    return _process(window) if win32gui and window else ""
+
+
+def close(window):
+    """Demande la fermeture, comme la croix : l'appli peut proposer d'enregistrer."""
+    win32gui.PostMessage(window, win32con.WM_CLOSE, 0, 0)
+
+
+def minimize(window):
+    win32gui.ShowWindow(window, win32con.SW_MINIMIZE)
+
+
+def place(window, where: str) -> bool:
+    """Range une fenêtre : « gauche », « droite » ou « plein »."""
+    if not focus(window):
+        return False
+    if where == "plein":
+        win32gui.ShowWindow(window, win32con.SW_MAXIMIZE)
+    else:
+        press("win", "left" if where == "gauche" else "right")
+    return True
 
 
 def find(name: str):

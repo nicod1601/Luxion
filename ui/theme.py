@@ -9,7 +9,7 @@ STYLE = f"""
 QWidget {{ color:{TEXT}; font-family:'Segoe UI'; font-size:13px; }}
 #fond {{ background:{BG}; border:1px solid {LINE}; border-radius:18px; }}
 #titre {{ font-size:18px; font-weight:700; color:{ACCENT}; }}
-QLineEdit, QPlainTextEdit, QListWidget {{ background:{CARD}; border:1px solid {LINE};
+QLineEdit, QPlainTextEdit, QListWidget, QComboBox {{ background:{CARD}; border:1px solid {LINE};
     border-radius:10px; padding:7px; }}
 QLineEdit:focus {{ border-color:{ACCENT}; }}
 QPushButton {{ background:{CARD}; border:1px solid {LINE}; border-radius:10px; padding:8px 12px; }}

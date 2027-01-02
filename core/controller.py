@@ -2,6 +2,7 @@
 import json
 import os
 import random
+import re
 import sys
 import time
 from datetime import datetime, timedelta
@@ -15,9 +16,10 @@ from core.config import DATA_DIR, ROOT
 from core.speech import (SLEEP, STOP, clean, find_wake, normalize, speakable, strip_punctuation,
                          words_to_digits)
 from core.understand import SAFE, polish, split
-from services import (actions, apps, autostart, calc, files, media, reminders, selfupdate, updates,
-                      windows)
+from services import (actions, apps, autostart, calc, files, media, power, reminders, selfupdate,
+                      updates, windows)
 from services.activity import ActivityTracker
+from services.contacts import Contacts
 from services.discord import Discord
 from services.notes import Notes
 from services.presence import BreakWatch, idle_seconds
@@ -26,9 +28,23 @@ from services.voice import Listener, Speaker
 from services.weather import Weather
 from ui.cleanup import Cleanup
 from ui.command_bar import CommandBar
+from ui.confirm import Confirm
 from ui.panel import Panel
 from ui.robot import Robot
 from ui.tray import Tray
+
+# action -> animation
+EFFECTS = {"ouvrir": "lancer", "chercher": "chercher", "trouver": "chercher", "meteo": "meteo",
+           "plus_fort": "son", "moins_fort": "son", "muet": "son", "lecture": "musique",
+           "suivant": "musique", "precedent": "musique", "capture": "photo", "noter": "ecrire",
+           "taper": "ecrire", "rappel": "rappel", "minuteur": "rappel", "concentration": "rappel",
+           "placer": "fenetre", "agrandir": "fenetre", "reduire": "fenetre", "bureau": "fenetre",
+           "afficher": "fenetre", "fermer": "fenetre", "calcul": "reflexion", "etat": "reflexion",
+           "maj": "reflexion", "installer": "reflexion", "discord_micro": "micro",
+           "discord_casque": "son", "discord_message": "message", "discord_aller": "message",
+           "composer": "message", "ranger": "fichier", "effacer": "fichier", "vider": "fichier",
+           "eteindre": "energie", "redemarrer": "energie", "veille_pc": "energie"}
+
 
 class Controller:
     def __init__(self, app, config):
@@ -36,7 +52,9 @@ class Controller:
         self.config = config
         self.robot = Robot(config["taille"], config["vitesse"])
         self.tracker = ActivityTracker()
-        self.panel = Panel(config["nom"], self.tracker)
+        self.contacts = Contacts()
+        self.panel = Panel(config["nom"], self.tracker, self.contacts)
+        self.confirm = Confirm()
         self.weather = Weather()
         self.weather.done.connect(self.say)
         self.bar = CommandBar(config["nom"])  # saisie rapide (clic droit)
@@ -46,11 +64,17 @@ class Controller:
         self.speaker = Speaker(config["voix"], float(config["debit"]))
         self.last_said = ""
         self.discord = Discord()
-        self.discord.done.connect(self.say)
+        self.discord.done.connect(self.discord_done)
+        self.discord.step.connect(self.show_step)
+        self.panel.contacts.send.connect(self.send_now)
+        self.panel.contacts.open.connect(self.discord.go_to)
+        self.panel.contacts.imported.connect(self.say)
+        self.confirm.closed.connect(self.confirm_closed)
         self.updates = updates.UpdateChecker()
         transcriber = None
         if config["precision"] != "non":
-            transcriber = Transcriber(config["precision"], self.apps)
+            names = [c["name"] for c in sorted(self.contacts.items, key=lambda c: -c["uses"])[:20]]
+            transcriber = Transcriber(config["precision"], names + list(self.apps))
         self.listener = Listener(transcriber, self.is_for_me)
         self.asleep = False
         self.learning = 0  # essais restants pour apprendre « OK Luxion »
@@ -94,7 +118,7 @@ class Controller:
         self.tray.toggle_watch.connect(self.set_watch)
         self.tray.quit.connect(app.quit)
 
-        self.watch_timer = QTimer(interval=5000, timeout=self.tracker.sample)
+        self.watch_timer = QTimer(interval=5000, timeout=self.observe)
         self.breaks = BreakWatch(int(config["rappel_pause_minutes"]))
         self.break_timer = QTimer(interval=60_000, timeout=self.check_break)
 
@@ -112,6 +136,59 @@ class Controller:
     def check_break(self):
         if self.breaks.tick(idle_seconds()):
             self.say("Ça fait un moment. Petite pause ?")
+
+    def observe(self):
+        self.tracker.sample()
+        window = windows.current()
+        if windows.program(window).lower() == "discord.exe":
+            self.contacts.learn(windows.title(window))  # retient la conversation ouverte
+
+    # --- Discord
+    def show_step(self, text: str):
+        self.robot.say(text)
+        self.robot.act("message")
+
+    def discord_done(self, message: str, ok: bool):
+        self.robot.feel("content" if ok else "triste")
+        self.say(message)
+
+    def pick(self, name: str):
+        """Le contact désigné, ou None après avoir expliqué pourquoi."""
+        found = self.contacts.matches(name)
+        if len(found) > 1:
+            self.say("Lequel ? " + ", ".join(c["name"] for c in found[:4]) + ". Redis ton ordre.")
+            return None
+        if found:
+            return found[0]
+        clean_name = name.strip().lstrip("#@")
+        return {"name": clean_name, "kind": "ami", "id": "", "aliases": [], "uses": 0}
+
+    def ask_send(self, contact: dict, message: str):
+        known = contact in self.contacts.items
+        who = contact["name"] + ("" if known else " (pas dans tes contacts)")
+        self.ask(f"Envoyer à {who} ?", message, lambda: self.send_now(contact, message))
+        self.say(f"J'envoie à {contact['name']} ? Dis oui ou non.")
+
+    def send_now(self, contact: dict, message: str):
+        """Appelé seulement après un « oui » ou le bouton Envoyer."""
+        if self.asleep:
+            return
+        if contact in self.contacts.items:
+            self.contacts.used(contact)
+        self.panel.hide()
+        self.robot.act("message")
+        self.discord.send(contact, message)
+
+    # --- confirmations
+    def ask(self, title: str, body: str, action):
+        self.confirm.ask(title, body, action, self.robot)
+        self.expect(30)
+
+    def confirm_closed(self, accepted: bool):
+        self.awake_until = 0.0
+        self.rest()
+        if not accepted:
+            self.robot.say("Annulé.")
 
     def set_watch(self, enabled: bool):
         self.tray.set_watch_checked(enabled)
@@ -139,7 +216,8 @@ class Controller:
                 self.wake_up()
         else:
             # une réponse attendue (recherche, confirmation) est gardée telle quelle
-            if time.monotonic() >= self.search_until and not self.cleanup.isVisible():
+            if (time.monotonic() >= self.search_until and not self.cleanup.isVisible()
+                    and not self.confirm.isVisible()):
                 text = polish(text)
                 for part in split(text):
                     self.execute(part)
@@ -246,6 +324,8 @@ class Controller:
     def hush(self):
         self.awake_until = self.search_until = 0.0
         self.speaker.stop()
+        self.confirm.answer(False)
+        self.discord.cancel()
         self.cleanup.cancel()
         if not self.asleep:
             self.robot.say(random.choice(("D'accord.", "Ça marche.", "OK.")))
@@ -254,6 +334,8 @@ class Controller:
     def sleep(self):
         if self.asleep:
             return
+        self.confirm.answer(False)
+        self.discord.cancel()
         self.cleanup.cancel()
         self.say("Je m'éteins. À plus tard.")
         self.asleep = True
@@ -372,10 +454,57 @@ class Controller:
 
         QTimer.singleShot(300, shoot)
 
+    def window_order(self, cmd):
+        if cmd.action == "taper":
+            window = windows.current()
+            # le panneau a le clavier : on ne sait pas où écrire
+            if not window or windows.program(window).lower().startswith("python"):
+                self.say("Clique d'abord là où écrire, puis demande-le-moi à la voix.")
+                return
+            clipboard = QGuiApplication.clipboard()
+            before = clipboard.text()
+            clipboard.setText(cmd.arg)
+            windows.press("ctrl", "v")
+            QTimer.singleShot(500, lambda: clipboard.setText(before))
+            self.robot.say("C'est écrit.")
+            return
+        name, _, side = cmd.arg.partition("|")
+        name = name or side  # « agrandis <appli> »
+        window = windows.find(apps.canonical(name, self.config["alias"]))
+        if not window:
+            self.robot.feel("triste")
+            self.say(f"Je ne vois pas de fenêtre « {name} ».")
+        elif cmd.action == "placer":
+            windows.place(window, side)
+        elif cmd.action == "agrandir":
+            windows.place(window, "plein")
+        elif cmd.action == "reduire":
+            windows.minimize(window)
+        else:
+            self.ask("Fermer cette fenêtre ?", windows.title(window), lambda: windows.close(window))
+            self.say("Je la ferme ? Dis oui ou non.")
+
+    def power_order(self, cmd):
+        if cmd.action == "veille_pc":
+            title, action = "Mettre le PC en veille ?", power.sleep
+        else:
+            restart = cmd.action == "redemarrer"
+            minutes = int(cmd.arg or 1)
+            title = f"{'Redémarrer' if restart else 'Éteindre'} le PC dans {minutes} min ?"
+
+            def action():
+                done = power.shutdown(minutes, restart)
+                self.say("C'est programmé. « Annule l'extinction » pour arrêter." if done
+                         else "Je n'ai pas pu programmer l'arrêt.")
+
+        self.ask(title, "Enregistre ton travail avant.", action)
+        self.say(title + " Dis oui ou non.")
+
     def ring(self):
         for message in self.reminders.pop_due():
             self.wake_up()
             self.app.beep()
+            self.robot.act("rappel")
             self.say(f"Rappel : {message}")
 
     def web_search(self, query: str):
@@ -396,7 +525,17 @@ class Controller:
             if answer in ("non", "annule", "stop"):
                 self.cleanup.cancel()
                 return
+        if self.confirm.isVisible():
+            answer = clean(strip_punctuation(text))
+            if answer in ("oui", "confirme", "vas y", "envoie", "ok"):
+                self.confirm.answer(True)
+                return
+            self.confirm.answer(False)  # tout autre chose annule
+            if answer in ("non", "annule", "stop"):
+                return
         cmd = parse(text)
+        if cmd.action in EFFECTS:
+            self.robot.act(EFFECTS[cmd.action])
         pending, self.search_until = time.monotonic() < self.search_until, 0.0
         if pending:  # réponse à « Que dois-je chercher ? »
             if clean(text) in ("non", "annule", "rien", "laisse tomber"):
@@ -423,6 +562,14 @@ class Controller:
         elif cmd.action == "reveiller":
             self.say("Je suis déjà réveillé.")
         elif cmd.action == "ouvrir":
+            where = files.folder(cmd.arg)
+            if where:
+                try:
+                    os.startfile(where)
+                    self.say(f"J'ouvre {where.name}.")
+                except (OSError, AttributeError):
+                    self.say("Impossible d'ouvrir ce dossier.")
+                return
             name = apps.canonical(cmd.arg, self.config["alias"])
             found = apps.find(apps.FULL_NAMES.get(name, name), self.apps)
             if found:
@@ -496,10 +643,37 @@ class Controller:
         elif cmd.action == "discord_casque":
             self.discord.toggle_deafen()
         elif cmd.action == "discord_aller":
-            self.discord.go_to(cmd.arg)
+            name = re.sub(r"^(?:le |la )?(?:salon |canal |conversation (?:de |avec )?)", "", cmd.arg)
+            contact = self.pick(name)
+            if contact:
+                self.discord.go_to(contact)
         elif cmd.action == "discord_message":
             name, message = cmd.arg.split("|", 1)
-            self.discord.prepare(name, message[:1].upper() + message[1:])
+            contact = self.pick(name)
+            if contact:
+                self.ask_send(contact, message[:1].upper() + message[1:])
+        elif cmd.action == "composer":
+            self.open_panel()
+            found = self.contacts.matches(cmd.arg)
+            self.panel.show_contacts(found[0]["name"] if len(found) == 1 else cmd.arg)
+        elif cmd.action == "contacts":
+            self.open_panel()
+            self.panel.show_contacts()
+            self.say(f"Je connais {len(self.contacts.items)} contacts et salons.")
+        elif cmd.action == "ajouter_contact":
+            name = cmd.arg.strip("|")
+            if self.contacts.add(name.lstrip("#@"), "salon" if name.startswith("#") else "ami"):
+                self.say(f"{name} est dans tes contacts.")
+        elif cmd.action == "surnom":
+            name, nickname = cmd.arg.split("|", 1)
+            self.say(f"D'accord, {nickname} c'est {name}." if self.contacts.nickname(name, nickname)
+                     else "Je ne trouve pas ce contact, ou il y en a plusieurs.")
+        elif cmd.action in ("placer", "agrandir", "reduire", "fermer", "taper"):
+            self.window_order(cmd)
+        elif cmd.action in ("eteindre", "redemarrer", "veille_pc"):
+            self.power_order(cmd)
+        elif cmd.action == "annuler_arret":
+            self.say("Extinction annulée." if power.cancel() else "Aucune extinction prévue.")
         elif cmd.action == "afficher":
             window = windows.find(apps.canonical(cmd.arg, self.config["alias"]))
             if not (window and windows.focus(window)):

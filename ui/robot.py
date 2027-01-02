@@ -8,6 +8,7 @@ from PySide6.QtGui import (QColor, QCursor, QGuiApplication, QLinearGradient, QP
                            QPainterPath, QPen, QRadialGradient)
 from PySide6.QtWidgets import QLabel, QWidget
 
+from ui import effects
 from ui.theme import LABELS, STATES
 
 FLAGS = Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
@@ -66,6 +67,9 @@ class Robot(QWidget):
         self.wandering = False
         self.phase = 0.0
         self.state = "calme"
+        self.effect, self.effect_frame = None, 0
+        self.mood, self.mood_frames = None, 0
+        self.tilt, self.last_x = 0.0, 0
         self.drag_offset = None
         self.dragged = False
         self.bubble = Bubble()
@@ -115,8 +119,34 @@ class Robot(QWidget):
             else:
                 self.move(self.pos() + QPoint(round(delta.x() * self.speed / dist),
                                               round(delta.y() * self.speed / dist)))
+        self.animate()
         self.place_bubble()
         self.update()
+
+    # --- vie
+    def animate(self):
+        if self.effect:
+            self.effect_frame += 1
+            if self.effect_frame >= effects.DURATION:
+                self.effect = None
+        if self.mood:
+            self.mood_frames -= 1
+            if self.mood_frames <= 0:
+                self.mood = None
+        # se penche dans le sens où il vole
+        speed = self.x() - self.last_x
+        self.last_x = self.x()
+        self.tilt += (max(-14, min(14, speed * 2)) - self.tilt) * 0.2
+        # de temps en temps, un petit air content quand il ne fait rien
+        if self.state == "calme" and not self.mood and random.random() < 0.002:
+            self.feel("content", 30)
+
+    def act(self, name: str):
+        """Lance l'animation d'une action."""
+        self.effect, self.effect_frame = name, 0
+
+    def feel(self, mood: str, frames: int = 60):
+        self.mood, self.mood_frames = mood, frames
 
     # --- barre de texte
     def say(self, text: str):
@@ -194,6 +224,11 @@ class Robot(QWidget):
         p.drawEllipse(QPointF(75, 140), 28 - bob, 5)
         p.translate(0, bob)
 
+        if not asleep:
+            p.translate(75, 75)
+            p.rotate(self.tilt + (math.sin(self.mood_frames * 0.9) * 6 if self.mood == "triste" else 0))
+            p.translate(-75, -75)
+
         # anneau en rotation
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(faded(190), 2, Qt.SolidLine, Qt.RoundCap))
@@ -244,6 +279,15 @@ class Robot(QWidget):
             p.setPen(color)
             p.drawText(QPointF(112, 44), "z")
             p.drawText(QPointF(122, 32), "Z")
+        elif self.mood:  # yeux rieurs ^ ^ ou tristes
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(color, 4, Qt.SolidLine, Qt.RoundCap))
+            up = 1 if self.mood == "content" else -1
+            for x in (59, 80):
+                p.drawPolyline([QPointF(x, 73.5 + 4 * up), QPointF(x + 5.5, 73.5 - 4 * up),
+                                QPointF(x + 11, 73.5 + 4 * up)])
+            p.setPen(Qt.NoPen)
+            p.setBrush(color)
         elif self.state == "ecoute":
             for i in range(7):
                 h = 4 + abs(math.sin(t * 5 + i)) * 15
@@ -264,3 +308,9 @@ class Robot(QWidget):
         p.drawLine(75, 40, 75, 27)
         p.setPen(Qt.NoPen)
         p.drawEllipse(QPointF(75, 24), 4 + math.sin(t * 2), 4 + math.sin(t * 2))
+
+        if not asleep:
+            if self.mood == "content" and self.mood_frames > 20:
+                effects.confetti(p, 60 - self.mood_frames, color)
+            if self.effect:
+                effects.draw(p, self.effect, self.effect_frame)
