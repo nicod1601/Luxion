@@ -58,6 +58,13 @@ Luxion affiche Discord et utilise ses raccourcis clavier, sans accès à ton com
 Aussi : `passe sur chrome`, `réduis tout`, `répète`, `parle plus vite`,
 et plusieurs ordres : « ouvre discord et monte le son ».
 
+## Amis, serveurs et salons
+- **Ami** : « va voir mon ami Paul », « envoie à Paul que salut ».
+- **Serveur** : « va sur le serveur Les Potes », « salons de Les Potes ». On n'écrit pas à un serveur.
+- **Salon** : « envoie dans le salon général de Les Potes que salut ».
+- S'il y a plusieurs « général », Luxion demande lequel. Un message dans un salon ne part que si
+  Discord affiche ce salon **et** ce serveur.
+
 ## Contacts et messages
 - Onglet **Contacts** : recherche, destinataire, message, bouton Envoyer.
 - À la voix : « envoie à Paul que j'arrive », puis « oui ».

@@ -33,7 +33,8 @@ class Discord(QObject):
                     "J'ai basculé le casque Discord.", go_back=True)
 
     def go_to(self, contact: dict):
-        self._start(self._open(contact), f"Te voilà sur {contact['name']}.")
+        what = {"ami": "la conversation avec", "serveur": "le serveur", "salon": "le salon"}
+        self._start(self._open(contact), f"Te voilà sur {what[contact['kind']]} {contact['name']}.")
 
     def send(self, contact: dict, message: str):
         def check():
@@ -53,20 +54,42 @@ class Discord(QObject):
         self.busy = False
 
     def _right_place(self, contact) -> bool:
+        """Bonne personne, ou bon salon DU bon serveur."""
         shown = parse_title(windows.title(windows.current()))
-        names = {norm(n) for n in [contact["name"], *contact["aliases"]]}
-        return bool(shown) and shown[0] == contact["kind"] and norm(shown[1]) in names
+        if not shown or shown[0] != contact["kind"]:
+            return False
+        if norm(shown[1]) not in {norm(n) for n in [contact["name"], *contact["aliases"]]}:
+            return False
+        if contact["kind"] == "salon":
+            return bool(contact["server"]) and norm(shown[2]) == norm(contact["server"])
+        return True
 
     def _open(self, contact):
-        label = f"J'ouvre la conversation avec {contact['name']}…"
-        if re.fullmatch(r"\d{15,22}", contact["id"]) and contact["kind"] == "ami":
-            link = f"discord://-/channels/@me/{contact['id']}"
-            return [(label, lambda: os.startfile(link)), (label, lambda: None)]
-        prefix = "@" if contact["kind"] == "ami" else "#"
+        kind, name = contact["kind"], contact["name"]
+        label = f"J'ouvre {name}…"
+
+        def known(ident):
+            return bool(re.fullmatch(r"\d{15,22}", ident))
+
+        path = None
+        if known(contact["id"]):
+            if kind == "ami":
+                path = f"@me/{contact['id']}"
+            elif kind == "serveur":
+                path = contact["id"]
+            elif known(contact.get("server_id", "")):
+                path = f"{contact['server_id']}/{contact['id']}"
+        if path:
+            return [(label, lambda: os.startfile(f"discord://-/channels/{path}")),
+                    (label, lambda: None)]
+        # recherche rapide de Discord : @ personne, * serveur, # salon
+        query = {"ami": "@", "serveur": "*", "salon": "#"}[kind] + name
+        if kind == "salon" and contact["server"]:
+            query += " " + contact["server"]
         return [(label, lambda: windows.press("ctrl", "k")),
-                (label, lambda: self._paste(prefix + contact["name"])),
+                (label, lambda: self._paste(query)),
                 (label, lambda: windows.press("enter")),
-                (label, lambda: None)]  # laisse la conversation s'afficher
+                (label, lambda: None)]  # laisse la page s'afficher
 
     def _paste(self, text: str):
         clipboard = QGuiApplication.clipboard()

@@ -56,7 +56,7 @@ class Panel(QWidget):
         self.dashboard = Dashboard(tracker)
         self.tabs.addTab(self.dashboard, "Tableau")
         self.contacts = ContactsTab(contacts)
-        self.tabs.addTab(self.contacts, "Contacts")
+        self.tabs.addTab(self.contacts, "Discord")
         self.tabs.addTab(self.help_page, "Aide")
         self.tabs.addTab(self._apps(), "Applis")
         self.tabs.addTab(self.updates_page, "Mises à jour")
@@ -169,8 +169,10 @@ class Panel(QWidget):
     def show_dashboard(self):
         self.tabs.setCurrentWidget(self.dashboard)
 
-    def show_contacts(self, name: str = ""):
+    def show_contacts(self, name: str = "", servers: bool = False):
         self.tabs.setCurrentWidget(self.contacts)
+        self.contacts.refresh()
+        self.contacts.views.setCurrentIndex(1 if servers else 0)
         if name:
             self.contacts.name.setEditText(name)
             self.contacts.message.setFocus()

@@ -19,7 +19,7 @@ from core.understand import SAFE, polish, split
 from services import (actions, apps, autostart, calc, files, media, power, reminders, selfupdate,
                       updates, windows)
 from services.activity import ActivityTracker
-from services.contacts import Contacts
+from services.contacts import Contacts, parse_target
 from services.discord import Discord
 from services.notes import Notes
 from services.presence import BreakWatch, idle_seconds
@@ -152,29 +152,55 @@ class Controller:
         self.robot.feel("content" if ok else "triste")
         self.say(message)
 
-    def pick(self, name: str):
-        """Le contact désigné, ou None après avoir expliqué pourquoi."""
-        found = self.contacts.matches(name)
+    @staticmethod
+    def label(contact: dict) -> str:
+        if contact["kind"] == "salon":
+            where = f" (serveur {contact['server']})" if contact["server"] else ""
+            return f"le salon {contact['name']}{where}"
+        return ("le serveur " if contact["kind"] == "serveur" else "") + contact["name"]
+
+    def pick(self, target: str, writing: bool = False):
+        """L'ami, le serveur ou le salon désigné ; None après avoir expliqué pourquoi."""
+        kind, name, server = parse_target(target)
+        if kind:
+            found = self.contacts.matches(name, kind, server)
+        elif writing:  # « à Paul » : un ami d'abord, jamais un salon à sa place
+            found = self.contacts.matches(name, "ami") or self.contacts.matches(name, "salon")
+        else:
+            found = self.contacts.matches(name)
+        if writing and (kind == "serveur" or (not found and self.contacts.matches(name, "serveur"))):
+            server_name = (self.contacts.matches(name, "serveur") or [{"name": name}])[0]["name"]
+            rooms = ", ".join(c["name"] for c in self.contacts.channels(server_name)[:6])
+            self.say(f"{server_name} est un serveur : dis dans quel salon."
+                     + (f" Je connais : {rooms}." if rooms else ""))
+            return None
         if len(found) > 1:
-            self.say("Lequel ? " + ", ".join(c["name"] for c in found[:4]) + ". Redis ton ordre.")
+            self.say("Lequel ? " + ", ".join(self.label(c) for c in found[:4])
+                     + ". Redis ton ordre en précisant.")
             return None
         if found:
-            return found[0]
-        clean_name = name.strip().lstrip("#@")
-        return {"name": clean_name, "kind": "ami", "id": "", "aliases": [], "uses": 0}
+            entry = dict(found[0])
+            if entry["kind"] == "salon":  # identifiant du serveur, pour l'ouvrir directement
+                owner = self.contacts.server_of(entry["server"])
+                entry["server_id"] = owner["id"] if owner else ""
+            return entry
+        return {"name": name.strip(), "kind": kind or "ami", "id": "", "server": server,
+                "aliases": [], "uses": 0}
 
     def ask_send(self, contact: dict, message: str):
-        known = contact in self.contacts.items
-        who = contact["name"] + ("" if known else " (pas dans tes contacts)")
-        self.ask(f"Envoyer à {who} ?", message, lambda: self.send_now(contact, message))
-        self.say(f"J'envoie à {contact['name']} ? Dis oui ou non.")
+        known = self.contacts.matches(contact["name"], contact["kind"], contact["server"])
+        who = self.label(contact) + ("" if known else " (pas dans ton carnet)")
+        public = "\nVisible par les membres du salon." if contact["kind"] == "salon" else ""
+        self.ask(f"Envoyer à {who} ?" if contact["kind"] == "ami" else f"Envoyer dans {who} ?",
+                 message + public, lambda: self.send_now(contact, message))
+        self.say(f"J'envoie {'à ' if contact['kind'] == 'ami' else 'dans '}{who} ? Dis oui ou non.")
 
     def send_now(self, contact: dict, message: str):
         """Appelé seulement après un « oui » ou le bouton Envoyer."""
-        if self.asleep:
+        if self.asleep or contact["kind"] == "serveur":
             return
-        if contact in self.contacts.items:
-            self.contacts.used(contact)
+        for entry in self.contacts.matches(contact["name"], contact["kind"], contact["server"])[:1]:
+            self.contacts.used(entry)
         self.panel.hide()
         self.robot.act("message")
         self.discord.send(contact, message)
@@ -643,31 +669,51 @@ class Controller:
         elif cmd.action == "discord_casque":
             self.discord.toggle_deafen()
         elif cmd.action == "discord_aller":
-            name = re.sub(r"^(?:le |la )?(?:salon |canal |conversation (?:de |avec )?)", "", cmd.arg)
-            contact = self.pick(name)
+            contact = self.pick(cmd.arg)
             if contact:
                 self.discord.go_to(contact)
         elif cmd.action == "discord_message":
             name, message = cmd.arg.split("|", 1)
-            contact = self.pick(name)
+            contact = self.pick(name, writing=True)
             if contact:
                 self.ask_send(contact, message[:1].upper() + message[1:])
         elif cmd.action == "composer":
             self.open_panel()
-            found = self.contacts.matches(cmd.arg)
+            found = self.contacts.matches(cmd.arg, "ami")
             self.panel.show_contacts(found[0]["name"] if len(found) == 1 else cmd.arg)
-        elif cmd.action == "contacts":
+        elif cmd.action in ("contacts", "amis", "serveurs"):
             self.open_panel()
-            self.panel.show_contacts()
-            self.say(f"Je connais {len(self.contacts.items)} contacts et salons.")
+            self.panel.show_contacts(servers=cmd.action == "serveurs")
+            self.say(f"Je connais {len(self.contacts.of('ami'))} amis, "
+                     f"{len(self.contacts.of('serveur'))} serveurs et "
+                     f"{len(self.contacts.of('salon'))} salons.")
+        elif cmd.action == "salons":
+            found = self.contacts.matches(cmd.arg, "serveur")
+            if len(found) != 1:
+                self.say("Je ne trouve pas ce serveur, ou il y en a plusieurs.")
+            else:
+                rooms = ", ".join(c["name"] for c in self.contacts.channels(found[0]["name"]))
+                self.say(f"Salons de {found[0]['name']} : {rooms or 'aucun connu'}.")
         elif cmd.action == "ajouter_contact":
             name = cmd.arg.strip("|")
-            if self.contacts.add(name.lstrip("#@"), "salon" if name.startswith("#") else "ami"):
-                self.say(f"{name} est dans tes contacts.")
+            if self.contacts.add(name.lstrip("@"), "ami"):
+                self.say(f"{name} est dans tes amis.")
+        elif cmd.action == "ajouter_type":
+            what, rest = cmd.arg.split("|", 1)
+            kind = {"le serveur": "serveur", "le salon": "salon"}.get(what.lower(), "ami")
+            server = ""
+            if kind == "salon":
+                _, rest, server = parse_target("le salon " + rest)
+                if not server:
+                    self.say("Dans quel serveur ? Dis « ajoute le salon général du serveur … ».")
+                    return
+            if self.contacts.add(rest, kind, server=server):
+                self.say(f"J'ai ajouté {what.split()[-1]} {rest}.")
         elif cmd.action == "surnom":
             name, nickname = cmd.arg.split("|", 1)
-            self.say(f"D'accord, {nickname} c'est {name}." if self.contacts.nickname(name, nickname)
-                     else "Je ne trouve pas ce contact, ou il y en a plusieurs.")
+            kind, name, _ = parse_target(name)
+            self.say(f"D'accord, {nickname} c'est {name}." if self.contacts.nickname(name, nickname, kind)
+                     else "Je ne trouve pas ce nom, ou il y en a plusieurs.")
         elif cmd.action in ("placer", "agrandir", "reduire", "fermer", "taper"):
             self.window_order(cmd)
         elif cmd.action in ("eteindre", "redemarrer", "veille_pc"):
