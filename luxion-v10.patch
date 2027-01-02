@@ -1,0 +1,273 @@
+From 73b86e2f9110daee2ce78b1898f6d50106a71806 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 2 Jan 2027 12:12:29 +0100
+Subject: [PATCH] =?UTF-8?q?Mod=C3=A8le=20vocal=20r=C3=A9par=C3=A9=20dans?=
+ =?UTF-8?q?=20un=20dossier=20neuf,=20sans=20toucher=20=C3=A0=20l'ancien?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01HV67hxzftQgmW99DwFgoiN
+---
+ README.md                |   2 +-
+ installer_voix.py        |   4 +-
+ services/speech_model.py | 104 +++++++++++++++++++++++++--------------
+ tests/test_model.py      |  71 ++++++++++++++------------
+ 4 files changed, 109 insertions(+), 72 deletions(-)
+
+diff --git a/README.md b/README.md
+index bf4731a..11dd7a0 100644
+--- a/README.md
++++ b/README.md
+@@ -86,7 +86,7 @@ Pendant le test, aucun ordre n'est exécuté. Il s'arrête seul après 30 s.
+ Discord trop rapide pour ton PC ? Mets `"lenteur_discord": 1.5` dans `config.json`.
+ 
+ « Failed to create a model » : Luxion répare le modèle vocal seul (connexion nécessaire) et
+-contourne les chemins avec accents.
++contourne les chemins avec accents. Le modèle réparé est rangé dans `%LOCALAPPDATA%\Luxion`.
+ 
+ ## Nouveautés
+ - `météo à Rouen` (seul le nom de la ville est envoyé, à Open-Meteo).
+diff --git a/installer_voix.py b/installer_voix.py
+index 2713a1b..188e200 100644
+--- a/installer_voix.py
++++ b/installer_voix.py
+@@ -2,9 +2,9 @@
+ import urllib.request
+ from pathlib import Path
+ 
+-from services.speech_model import MODEL_DIR, complete, download
++from services.speech_model import download, found
+ 
+-if not complete(MODEL_DIR):
++if not found():
+     print("Telechargement du modele vocal...")
+     download()
+ 
+diff --git a/services/speech_model.py b/services/speech_model.py
+index f312aca..46e9180 100644
+--- a/services/speech_model.py
++++ b/services/speech_model.py
+@@ -1,4 +1,8 @@
+-"""Modèle vocal Vosk : le télécharge, le vérifie et le répare."""
++"""Modèle vocal Vosk : le trouve, ou le télécharge dans un dossier neuf.
++
++Rien n'est supprimé ni déplacé dans un dossier existant : Windows peut refuser
++(droits administrateur, antivirus, fichier ouvert).
++"""
+ import os
+ import shutil
+ import tempfile
+@@ -15,53 +19,77 @@ MODEL_DIR = ROOT / "models" / "fr"
+ 
+ def complete(folder: Path) -> bool:
+     """Les fichiers indispensables sont là (un téléchargement coupé en oublie)."""
+-    return ((folder / "am" / "final.mdl").is_file() and (folder / "conf").is_dir()
+-            and any((folder / "graph").glob("*")))
++    try:
++        return ((folder / "am" / "final.mdl").is_file() and (folder / "conf").is_dir()
++                and any((folder / "graph").glob("*")))
++    except OSError:  # accès refusé
++        return False
++
+ 
++def storage() -> Path:
++    """Dossier à toi, sans accents (Vosk ne les lit pas sous Windows)."""
++    for name in ("LOCALAPPDATA", "PROGRAMDATA"):
++        base = os.environ.get(name)
++        if base and base.isascii():
++            return Path(base, "Luxion")
++    return Path(tempfile.gettempdir(), "Luxion")
++
++
++def found(folder: Path = MODEL_DIR, base: Path | None = None) -> list:
++    """Les modèles déjà présents, y compris rangés un niveau trop bas."""
++    base = base or storage()
++    places = [folder]
++    for parent, pattern in ((folder, "*"), (base, "vosk-*/*")):
++        try:
++            places += sorted(parent.glob(pattern), reverse=True)
++        except OSError:
++            pass
++    return [p for p in places if complete(p)]
+ 
+-def download(target: Path = MODEL_DIR):
+-    with tempfile.TemporaryDirectory() as tmp:
+-        archive = Path(tmp, "model.zip")
+-        urllib.request.urlretrieve(URL, archive)
+-        with zipfile.ZipFile(archive) as package:
+-            package.extractall(tmp)
+-        if not complete(Path(tmp, NAME)):
+-            raise RuntimeError("le modèle téléchargé est incomplet")
+-        shutil.rmtree(target, ignore_errors=True)
+-        target.parent.mkdir(parents=True, exist_ok=True)
+-        shutil.move(str(Path(tmp, NAME)), str(target))
+ 
++def _fresh(base: Path) -> Path:
++    base.mkdir(parents=True, exist_ok=True)
++    return Path(tempfile.mkdtemp(prefix="vosk-", dir=base))
+ 
+-def readable_path(folder: Path) -> Path:
+-    """Vosk n'ouvre pas les chemins avec accents sous Windows : on en fait une copie."""
++
++def download(base: Path | None = None) -> Path:
++    """Télécharge et décompresse directement à la destination finale."""
++    target = _fresh(base or storage())
++    archive = target / "model.zip"
++    urllib.request.urlretrieve(URL, archive)
++    with zipfile.ZipFile(archive) as package:
++        package.extractall(target)
++    archive.unlink(missing_ok=True)
++    if not complete(target / NAME):
++        raise RuntimeError("le modèle téléchargé est incomplet")
++    return target / NAME
++
++
++def readable_path(folder: Path, base: Path | None = None) -> Path:
+     if str(folder).isascii():
+         return folder
+-    base = os.environ.get("PROGRAMDATA") or tempfile.gettempdir()
+-    copy = Path(base, "Luxion", "vosk-fr")
+-    if not complete(copy):
+-        shutil.rmtree(copy, ignore_errors=True)
+-        shutil.copytree(folder, copy)
++    copy = _fresh(base or storage()) / NAME
++    shutil.copytree(folder, copy)
+     return copy
+ 
+ 
+-def load(factory, status=lambda text: None, folder: Path = MODEL_DIR, fetch=download):
+-    """Charge le modèle ; s'il est absent ou abîmé, le retélécharge une fois."""
+-    def attempt():
+-        return factory(str(readable_path(folder)))
+-
+-    if complete(folder):
++def load(factory, status=lambda text: None, folder: Path = MODEL_DIR, fetch=download,
++         base: Path | None = None):
++    """Charge le premier modèle qui marche, sinon en télécharge un neuf."""
++    base = base or storage()
++    models = found(folder, base)
++    for model in models:
+         try:
+-            return attempt()
+-        except Exception:
+-            status("Le modèle vocal est abîmé, je le répare…")
+-    else:
+-        status("Il manque le modèle vocal, je le télécharge (environ 40 Mo)…")
++            return factory(str(readable_path(model, base)))
++        except Exception as error:
++            print(f"Modèle illisible {model} : {error}")
++    status("Le modèle vocal est abîmé, je le répare (environ 40 Mo)…" if models else
++           "Il manque le modèle vocal, je le télécharge (environ 40 Mo)…")
+     try:
+-        fetch(folder)
+-        shutil.rmtree(Path(os.environ.get("PROGRAMDATA") or tempfile.gettempdir(),
+-                           "Luxion", "vosk-fr"), ignore_errors=True)
+-        return attempt()
+-    except OSError as error:
++        model = fetch(base)
++    except (OSError, zipfile.BadZipFile) as error:
+         raise RuntimeError(f"téléchargement du modèle impossible ({error})") from error
++    try:
++        return factory(str(readable_path(model, base)))
+     except Exception as error:
+-        raise RuntimeError(f"modèle vocal illisible dans {folder} ({error})") from error
++        raise RuntimeError(f"modèle vocal illisible dans {model} ({error})") from error
+diff --git a/tests/test_model.py b/tests/test_model.py
+index 996b8a0..5f07079 100644
+--- a/tests/test_model.py
++++ b/tests/test_model.py
+@@ -5,49 +5,58 @@ from pathlib import Path
+ from services import speech_model as sm
+ 
+ 
+-def build(folder):
++def build(folder, good=True):
+     for name in ("am/final.mdl", "conf/model.conf", "graph/HCLr.fst"):
+         (folder / name).parent.mkdir(parents=True, exist_ok=True)
+         (folder / name).write_text("x")
++    if good:
++        (folder / "ok").write_text("x")
+ 
+ 
+ class Model(unittest.TestCase):
+     def setUp(self):
+-        self.tmp = Path(tempfile.mkdtemp())
+-        self.fetched = []
+-
+-    def fetch(self, folder):
+-        self.fetched.append(folder)
+-        build(folder)
+-        (folder / "ok").write_text("x")
+-
+-    def factory(self, path):
+-        if not (Path(path) / "ok").exists():
+-            raise Exception("Failed to create a model")
+-        return path
+-
+-    def test_missing_is_downloaded(self):
+-        sm.load(self.factory, folder=self.tmp / "fr", fetch=self.fetch)
+-        self.assertEqual(len(self.fetched), 1)
+-
+-    def test_broken_is_repaired(self):
+-        build(self.tmp / "fr")
++        tmp = Path(tempfile.mkdtemp())
++        self.folder, self.base = tmp / "projet" / "fr", tmp / "appdata"
++        self.fetched = 0
++
++    def fetch(self, base):
++        self.fetched += 1
++        target = sm._fresh(base) / sm.NAME
++        build(target)
++        return target
++
++    def load(self, messages=None, folder=None):
++        def factory(path):
++            if not (Path(path) / "ok").exists():
++                raise Exception("Failed to create a model")
++            return path
++        status = messages.append if messages is not None else (lambda text: None)
++        return sm.load(factory, status, folder or self.folder, self.fetch, self.base)
++
++    def test_missing_is_downloaded_once(self):
++        self.load()
++        self.load()
++        self.assertEqual(self.fetched, 1)
++
++    def test_broken_folder_is_left_alone(self):
++        build(self.folder, good=False)
+         messages = []
+-        sm.load(self.factory, messages.append, self.tmp / "fr", self.fetch)
+-        self.assertEqual(len(self.fetched), 1)
++        path = self.load(messages)
+         self.assertIn("répare", messages[0])
++        self.assertTrue(path.startswith(str(self.base)))
++        self.assertTrue((self.folder / "am" / "final.mdl").exists())  # rien de supprimé
+ 
+-    def test_good_model_is_not_downloaded_again(self):
+-        self.fetch(self.tmp / "fr")
+-        self.fetched.clear()
+-        sm.load(self.factory, folder=self.tmp / "fr", fetch=self.fetch)
+-        self.assertEqual(self.fetched, [])
++    def test_nested_model_is_found_without_download(self):
++        build(self.folder, good=False)
++        build(self.folder / sm.NAME)
++        self.assertEqual(self.load(), str(self.folder / sm.NAME))
++        self.assertEqual(self.fetched, 0)
+ 
+     def test_accented_path_is_copied(self):
+-        folder = self.tmp / "Téléchargé" / "fr"
+-        self.fetch(folder)
+-        path = sm.load(self.factory, folder=folder, fetch=self.fetch)
+-        self.assertTrue(path.isascii())
++        folder = self.folder.parent / "Téléchargé"
++        build(folder)
++        self.assertTrue(self.load(folder=folder).isascii())
++        self.assertEqual(self.fetched, 0)
+ 
+ 
+ if __name__ == "__main__":
+-- 
+2.43.0
+

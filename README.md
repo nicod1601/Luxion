@@ -30,19 +30,51 @@ Les résultats s'ouvrent dans ton navigateur.
   entend, puis ajoute un alias : `"alias": {"vé es code": "vscode"}`.
 - Voix masculine : Windows « Microsoft Paul » (pack de langue français).
 
+## Son apparence
+Clic droit sur l'icône près de l'horloge > « Changer son apparence… » et choisis une image.
+Le fond uni est retiré tout seul. L'image reste dans `data/`, sur ton PC (jamais sur GitHub).
+« Reprendre le drone d'origine » annule.
+
+## Sa voix
+- `voix naturelle` : la plus humaine. **En ligne** : ce qu'il dit à voix haute est envoyé à Microsoft
+  (y compris tes notes ou messages quand il les lit). Désactivée par défaut.
+- `voix locale` : Tom (Piper), sur ton PC. `voix windows` : celle du système.
+- `quelle est ta voix` : dit laquelle il utilise vraiment.
+- Une **vraie** voix : `.venv\Scripts\python enregistrer_voix.py` enregistre tes phrases dans
+  `voix_perso/`. Elles remplacent la synthèse pour les phrases fixes.
+- Autre voix en ligne : `"voix_nom": "fr-FR-HenriNeural"` dans `config.json`.
+
+## Applications
+Menu Démarrer, Microsoft Store, bureau, Steam et Epic. La liste est gardée et relue en arrière-plan.
+- `actualise mes applications` après une installation.
+- Logiciel portable : icône > « Ajouter une application… », ou dans `config.json` :
+  `"dossiers_applis": ["D:/Portables"]`.
+
+## VS Code
+- `mes projets`, `ouvre le projet <nom>` (ceux que tu as déjà ouverts dans VS Code).
+- `enregistre tout`, `formate le code`, `affiche le terminal`, `exécute le code`, `commente la sélection`,
+  `nouveau fichier`, `ferme l'onglet`.
+- `va à la ligne 42`, `va au fichier robot.py`, `cherche dans le projet paintEvent`.
+- `état git`, `commit corrige la voix` (après ton « oui », rien n'est envoyé en ligne).
+- `explique ce code` : sélectionne-le d'abord (IA locale Ollama). Dans le terminal, copie-le toi-même.
+- `cherche cette erreur` : la dernière ligne de la sélection, sur Google, après ton « oui ».
+- Les raccourcis sont ceux d'origine de VS Code : si tu les as changés, ces ordres suivront mal.
+
 ## Architecture
 - `main.py` : démarrage
 - `core/` : réglages, commandes, coordination
-- `ui/` : drone, barre de commande, icône
-- `services/` : actions, applications, mises à jour, voix, notes, activité, démarrage auto
+- `ui/` : drone, apparence, barre de commande, icône
+- `services/` : actions, applications, VS Code, mises à jour, voix, notes, activité, démarrage auto
 - `config.json` : nom, taille, vitesse, observation, pauses
 
 ## Données
 Nom des applications actives et durées, plus tes notes, dans `data/` sur ton PC.
-Rien n'est envoyé, sauf le texte d'une recherche que tu demandes (à Google). L'observation se coupe depuis l'icône.
+Rien n'est envoyé, sauf le texte d'une recherche que tu demandes (à Google), la ville d'une météo
+(à Open-Meteo) et, si tu actives la voix naturelle, ce qu'il dit (à Microsoft).
+L'observation se coupe depuis l'icône.
 
 ## Limites
-Les ordres sont des phrases prévues à l'avance (pas encore d'IA).
+Les ordres sont des phrases prévues à l'avance ; l'IA locale rattache les autres à l'une d'elles.
 Les rappels sont sauvegardés et reviennent au redémarrage.
 
 ## Écoute précise
@@ -94,10 +126,12 @@ contourne les chemins avec accents. Le modèle réparé est rangé dans `%LOCALA
 
 Une phrase à toi ? `quand je dis mode nuit, fais baisse le son` (gardé dans `data/appris.json`).
 
-### IA locale (facultative, gratuite)
-Pour les phrases vraiment libres, installe [Ollama](https://ollama.com) puis, dans un terminal,
-`ollama pull qwen2.5:3b` (environ 2 Go). Luxion l'utilise tout seul, sans rien envoyer sur internet.
-Ce qu'elle propose est confirmé avant toute action qui compte. `"ia": false` pour la couper.
+### IA locale (gratuite)
+`installer.bat` installe [Ollama](https://ollama.com) et un modèle choisi selon ton PC :
+`qwen3.5:2b` (moins de 8 Go de mémoire), `qwen3.5:4b` (le cas courant) ou `qwen3.5:9b`
+(16 Go et carte NVIDIA de 8 Go). Compte jusqu'à 13 Go de disque. Rien n'est envoyé sur internet.
+Elle comprend les phrases libres et explique ton code. Ce qu'elle propose est confirmé avant
+toute action qui compte. `"ia": false` : ni installée ni utilisée. `"ia_modele"` impose un modèle.
 
 ## Nouveautés
 - `météo à Rouen` (seul le nom de la ville est envoyé, à Open-Meteo).

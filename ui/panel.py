@@ -1,7 +1,7 @@
 """Panneau de contrôle : discussion, aide, applications, mises à jour."""
 from datetime import datetime
 
-from PySide6.QtCore import QFileInfo, QPropertyAnimation, Qt, Signal
+from PySide6.QtCore import QFileInfo, QPropertyAnimation, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (QFileIconProvider, QFrame, QHBoxLayout, QHeaderView,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem,
@@ -48,6 +48,7 @@ class Panel(QWidget):
         box.addLayout(header)
 
         self.name = name
+        self.waiting_icons = []
         self.tabs = QTabWidget()
         box.addWidget(self.tabs)
         self.chat_page = self._chat(name)
@@ -61,7 +62,9 @@ class Panel(QWidget):
         self.mic_test = MicTab()
         self.tabs.addTab(self.mic_test, "Micro")
         self.tabs.addTab(self.help_page, "Aide")
-        self.tabs.addTab(self._apps(), "Applis")
+        self.apps_page = self._apps()
+        self.tabs.addTab(self.apps_page, "Applis")
+        self.tabs.currentChanged.connect(lambda _: self._load_icons())
         self.tabs.addTab(self.updates_page, "MàJ")
 
         self.fade = QPropertyAnimation(self, b"windowOpacity", self)
@@ -215,11 +218,30 @@ class Panel(QWidget):
         return page
 
     def set_apps(self, apps: dict):
-        provider = QFileIconProvider()
         self.list.clear()
+        self.waiting_icons = []
         for name, path in apps.items():
-            self.list.addItem(QListWidgetItem(provider.icon(QFileInfo(path)), name))
+            item = QListWidgetItem(name)
+            self.list.addItem(item)
+            if "://" not in path and not path.startswith("shell:"):
+                self.waiting_icons.append((item, path))
         self._filter(self.search.text())
+        self._load_icons()
+
+    def _load_icons(self):
+        """Les icônes sont lentes à lire : jamais au démarrage, et par petits paquets."""
+        if self.tabs.currentWidget() is not self.apps_page or not self.isVisible():
+            return
+        provider = QFileIconProvider()
+        for item, path in self.waiting_icons[:12]:
+            item.setIcon(provider.icon(QFileInfo(path)))
+        del self.waiting_icons[:12]
+        if self.waiting_icons:
+            QTimer.singleShot(10, self._load_icons)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._load_icons()
 
     def _filter(self, text):
         for i in range(self.list.count()):

@@ -8,7 +8,7 @@ from PySide6.QtGui import (QColor, QCursor, QGuiApplication, QLinearGradient, QP
                            QPainterPath, QPen, QRadialGradient)
 from PySide6.QtWidgets import QLabel, QWidget
 
-from ui import effects
+from ui import avatar, effects
 from ui.theme import LABELS, STATES
 
 FLAGS = Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
@@ -73,6 +73,7 @@ class Robot(QWidget):
         self.drag_offset = None
         self.dragged = False
         self.bubble = Bubble()
+        self.picture = None  # ton image, à la place du drone
         area = self.area()
         self.move(area.right() - size - 40, area.bottom() - size - 40)
         self.timer = QTimer(self, interval=30, timeout=self.tick)
@@ -196,11 +197,21 @@ class Robot(QWidget):
         self.update()
         self.state_changed.emit(state)
 
+    def set_picture(self, pixmap):
+        """None : retour au drone d'origine."""
+        self.picture = pixmap
+        self.update()
+
     # --- dessin (design original : drone à visière)
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.scale(self.width() / 150, self.height() / 150)
+        if self.picture:
+            avatar.draw(p, self.picture, self.state, QColor(STATES[self.state]), self.phase,
+                        self.tilt, self.mood, self.mood_frames)
+            self.paint_effects(p, QColor(STATES[self.state]))
+            return
         asleep = self.state == "veille"
         t = 0.0 if asleep else self.phase
         p.setOpacity(0.6 if asleep else 1.0)
@@ -309,8 +320,13 @@ class Robot(QWidget):
         p.setPen(Qt.NoPen)
         p.drawEllipse(QPointF(75, 24), 4 + math.sin(t * 2), 4 + math.sin(t * 2))
 
-        if not asleep:
-            if self.mood == "content" and self.mood_frames > 20:
-                effects.confetti(p, 60 - self.mood_frames, color)
-            if self.effect:
-                effects.draw(p, self.effect, self.effect_frame)
+        self.paint_effects(p, color)
+
+    def paint_effects(self, p, color):
+        """Confettis et animation de l'action en cours."""
+        if self.state == "veille":
+            return
+        if self.mood == "content" and self.mood_frames > 20:
+            effects.confetti(p, 60 - self.mood_frames, color)
+        if self.effect:
+            effects.draw(p, self.effect, self.effect_frame)

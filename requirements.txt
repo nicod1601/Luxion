@@ -4,3 +4,4 @@ send2trash>=1.8
 pywin32>=306; sys_platform == "win32"
 vosk>=0.3.44
 sounddevice>=0.4.6
+edge-tts>=7.0

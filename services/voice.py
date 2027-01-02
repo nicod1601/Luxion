@@ -1,17 +1,32 @@
-"""Voix : reconnaissance locale (Vosk) et synthèse vocale du système."""
+"""Voix : reconnaissance locale (Vosk), et sa voix à lui.
+
+Pour chaque phrase : ton enregistrement s'il existe, sinon le moteur choisi
+(« naturelle » en ligne, « locale » Piper, ou « windows »).
+"""
 import array
 import json
 import math
 import queue
+import tempfile
 import threading
+from pathlib import Path
 
-from PySide6.QtCore import QLocale, QObject, QThread, Signal
+from PySide6.QtCore import QLocale, QObject, QThread, QUrl, Signal
 
 from core.config import ROOT
 from core.speech import STOP, clean
-from services import speech_model
+from services import clips, speech_model
 
 TOM = ROOT / "models" / "voix" / "fr_FR-tom-medium.onnx"
+MODES = ("naturelle", "locale", "windows")
+NATURAL_VOICE = "fr-FR-RemyMultilingualNeural"
+
+
+def synthesize_online(text: str, voice: str, rate: float, path: Path):
+    """Voix neuronale de Microsoft Edge : le texte est envoyé à Microsoft."""
+    import edge_tts
+    edge_tts.Communicate(text, voice, rate=f"{round((rate - 1) * 100):+d}%",
+                         connect_timeout=5, receive_timeout=15).save_sync(str(path))
 
 
 def volume(data: bytes) -> int:
@@ -104,13 +119,22 @@ class Listener(QThread):
 
 class Speaker(QObject):
     speaking = Signal(bool)
+    notice = Signal(str)  # à afficher sans le dire
     _state = Signal(bool)  # depuis le fil audio vers l'interface
     _fallback = Signal(str)
+    _ready = Signal(int, str, str)  # numéro, fichier son, texte
+    _offline = Signal(int, str)  # numéro, texte
 
-    def __init__(self, enabled: bool, rate: float = 1.0):
+    def __init__(self, enabled: bool, rate: float = 1.0, mode: str = "locale",
+                 voice: str = NATURAL_VOICE):
         super().__init__()
         self.enabled = enabled
         self.rate = rate
+        self.mode = mode if mode in MODES else "locale"
+        self.voice = voice or NATURAL_VOICE
+        self.player = None
+        self.temporary = None  # fichier son de la phrase en ligne
+        self.warned = False
         self.engine = None
         self.male = False
         self.piper = None
@@ -118,6 +142,8 @@ class Speaker(QObject):
         self.texts = queue.Queue()
         self._state.connect(self._relay)
         self._fallback.connect(self._windows_say)
+        self._ready.connect(self._play_online)
+        self._offline.connect(self._no_network)
         self.use_tom = TOM.exists() and TOM.with_name(TOM.name + ".json").exists()
         if self.use_tom:
             threading.Thread(target=self._run, daemon=True).start()
@@ -181,7 +207,10 @@ class Speaker(QObject):
         import sounddevice as sd
         from piper_tts import PiperVoice, SynthesisConfig
         self.piper = self.piper or PiperVoice.load(TOM)
-        speed = SynthesisConfig(length_scale=1 / self.rate)
+        # un peu plus de variation dans l'intonation et le rythme qu'avec les réglages
+        # d'origine, et une respiration entre les phrases : moins « récité »
+        speed = SynthesisConfig(length_scale=1.04 / self.rate, noise_scale=0.75,
+                                noise_w_scale=0.95, sentence_silence=0.25)
         for chunk in self.piper.synthesize(text, syn_config=speed):
             data, step = chunk.audio_int16_bytes, chunk.sample_rate // 10 * 2
             with sd.RawOutputStream(samplerate=chunk.sample_rate, channels=1,
@@ -192,16 +221,92 @@ class Speaker(QObject):
                         return
                     out.write(data[i:i + step])
 
+    # --- fichiers son (enregistrements et voix en ligne)
+    def _player(self):
+        if self.player is None:
+            from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+            self.player = QMediaPlayer(self)
+            self.player.setAudioOutput(QAudioOutput(self))
+            self.player.playbackStateChanged.connect(
+                lambda state: self.speaking.emit(state == QMediaPlayer.PlayingState))
+        return self.player
+
+    def _play_file(self, path):
+        player = self._player()
+        player.setSource(QUrl.fromLocalFile(str(path)))
+        player.play()
+
+    def _forget_temporary(self):
+        if self.temporary:
+            try:
+                Path(self.temporary).unlink(missing_ok=True)
+                self.temporary = None
+            except OSError:  # encore ouvert : on réessaiera
+                pass
+
+    def _play_online(self, generation: int, path: str, text: str):
+        if generation != self.generation:  # dépassée par une autre phrase
+            Path(path).unlink(missing_ok=True)
+            return
+        self.temporary = path
+        self._play_file(path)
+
+    def _fetch(self, generation: int, text: str, voice: str, rate: float):
+        path = Path(tempfile.gettempdir()) / f"luxion-voix-{id(self)}-{generation}.mp3"
+        try:
+            synthesize_online(text, voice, rate, path)
+            self._ready.emit(generation, str(path), text)
+        except Exception as error:  # pas de réseau, edge-tts absent…
+            print(f"Voix naturelle indisponible : {error}")
+            path.unlink(missing_ok=True)
+            self._offline.emit(generation, text)
+
+    def _no_network(self, generation: int, text: str):
+        if not self.warned:
+            self.warned = True
+            self.notice.emit("Voix naturelle indisponible, j'utilise la voix du PC.")
+        if generation == self.generation:
+            self._local(text)
+
+    def _local(self, text: str):
+        if self.use_tom:
+            self.texts.put((self.generation, text))
+        else:
+            self._windows_say(text)
+
+    def set_mode(self, mode: str):
+        self.stop()
+        self.mode, self.warned = mode, False
+
+    def description(self) -> str:
+        """La voix réellement utilisée."""
+        if self.mode == "naturelle":
+            return "La voix naturelle, en ligne."
+        if self.mode == "locale" and self.use_tom:
+            return "La voix Tom, sur ton PC."
+        why = " La voix Tom n'est pas installée." if self.mode == "locale" else ""
+        return "La voix de Windows." + why
+
     def stop(self):
         self.generation += 1
         if self.engine:
             self.engine.stop()
+        if self.player:
+            self.player.stop()
+            self.player.setSource(QUrl())  # libère le fichier
+        self._forget_temporary()
 
     def say(self, text: str):
         if not self.enabled:
             return
-        if self.use_tom:
-            self.stop()  # la nouvelle phrase remplace l'ancienne
-            self.texts.put((self.generation, text))
+        self.stop()  # la nouvelle phrase remplace l'ancienne
+        recorded = clips.find(text)
+        if recorded:
+            self._play_file(recorded)
+        elif self.mode == "naturelle":
+            threading.Thread(target=self._fetch, daemon=True,
+                             args=(self.generation, text, self.voice, self.rate)).start()
+        elif self.mode == "locale":
+            self._local(text)
         else:
             self._windows_say(text)

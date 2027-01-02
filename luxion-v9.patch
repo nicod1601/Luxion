@@ -1,0 +1,276 @@
+From 67c8bd1f44271500646484ed8501c1ffb454fc18 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 2 Jan 2027 12:08:19 +0100
+Subject: [PATCH] =?UTF-8?q?R=C3=A9pare=20automatiquement=20le=20mod=C3=A8l?=
+ =?UTF-8?q?e=20vocal=20et=20g=C3=A8re=20les=20chemins=20avec=20accents?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01HV67hxzftQgmW99DwFgoiN
+---
+ README.md                |  3 ++
+ core/controller.py       |  5 +++
+ installer_voix.py        | 16 ++--------
+ services/speech_model.py | 67 ++++++++++++++++++++++++++++++++++++++++
+ services/voice.py        |  7 ++---
+ tests/test_model.py      | 54 ++++++++++++++++++++++++++++++++
+ ui/mic_tab.py            |  5 +++
+ 7 files changed, 140 insertions(+), 17 deletions(-)
+ create mode 100644 services/speech_model.py
+ create mode 100644 tests/test_model.py
+
+diff --git a/README.md b/README.md
+index cc9a711..bf4731a 100644
+--- a/README.md
++++ b/README.md
+@@ -85,6 +85,9 @@ Pendant le test, aucun ordre n'est exécuté. Il s'arrête seul après 30 s.
+ 
+ Discord trop rapide pour ton PC ? Mets `"lenteur_discord": 1.5` dans `config.json`.
+ 
++« Failed to create a model » : Luxion répare le modèle vocal seul (connexion nécessaire) et
++contourne les chemins avec accents.
++
+ ## Nouveautés
+ - `météo à Rouen` (seul le nom de la ville est envoyé, à Open-Meteo).
+ - `combien font 12 fois 7`, `quelle heure est-il`, `minuteur 5 minutes`.
+diff --git a/core/controller.py b/core/controller.py
+index ab36a28..6dc2d69 100644
+--- a/core/controller.py
++++ b/core/controller.py
+@@ -124,6 +124,7 @@ class Controller:
+         mic.stop.connect(self.stop_mic_test)
+         mic.device_chosen.connect(self.choose_microphone)
+         self.listener.level.connect(mic.set_level)
++        self.listener.status.connect(self.on_voice_status)
+         self.listener.partial.connect(mic.show_heard)
+         self.tray.toggle_autostart.connect(autostart.set_enabled)
+         self.tray.toggle_watch.connect(self.set_watch)
+@@ -441,6 +442,10 @@ class Controller:
+         missed, self.missed = self.missed, []
+         self.say(" ".join(["Me revoilà."] + missed))
+ 
++    def on_voice_status(self, message: str):
++        self.panel.mic_test.notice(message)
++        self.say(message)
++
+     def on_voice_error(self, message: str):
+         self.listener.testing = False
+         self.panel.mic_test.end("❌ " + message)
+diff --git a/installer_voix.py b/installer_voix.py
+index 9f3ea69..2713a1b 100644
+--- a/installer_voix.py
++++ b/installer_voix.py
+@@ -1,22 +1,12 @@
+ """Télécharge une fois le modèle vocal français (environ 40 Mo)."""
+-import shutil
+-import tempfile
+ import urllib.request
+-import zipfile
+ from pathlib import Path
+ 
+-NAME = "vosk-model-small-fr-0.22"
+-URL = f"https://alphacephei.com/vosk/models/{NAME}.zip"
+-TARGET = Path(__file__).resolve().parent / "models" / "fr"
++from services.speech_model import MODEL_DIR, complete, download
+ 
+-if not TARGET.exists():
++if not complete(MODEL_DIR):
+     print("Telechargement du modele vocal...")
+-    with tempfile.TemporaryDirectory() as tmp:
+-        archive = Path(tmp, "model.zip")
+-        urllib.request.urlretrieve(URL, archive)
+-        zipfile.ZipFile(archive).extractall(tmp)
+-        TARGET.parent.mkdir(exist_ok=True)
+-        shutil.move(str(Path(tmp, NAME)), str(TARGET))
++    download()
+ 
+ # Voix « Tom » (Piper), environ 64 Mo
+ VOICE = Path(__file__).resolve().parent / "models" / "voix"
+diff --git a/services/speech_model.py b/services/speech_model.py
+new file mode 100644
+index 0000000..f312aca
+--- /dev/null
++++ b/services/speech_model.py
+@@ -0,0 +1,67 @@
++"""Modèle vocal Vosk : le télécharge, le vérifie et le répare."""
++import os
++import shutil
++import tempfile
++import urllib.request
++import zipfile
++from pathlib import Path
++
++from core.config import ROOT
++
++NAME = "vosk-model-small-fr-0.22"
++URL = f"https://alphacephei.com/vosk/models/{NAME}.zip"
++MODEL_DIR = ROOT / "models" / "fr"
++
++
++def complete(folder: Path) -> bool:
++    """Les fichiers indispensables sont là (un téléchargement coupé en oublie)."""
++    return ((folder / "am" / "final.mdl").is_file() and (folder / "conf").is_dir()
++            and any((folder / "graph").glob("*")))
++
++
++def download(target: Path = MODEL_DIR):
++    with tempfile.TemporaryDirectory() as tmp:
++        archive = Path(tmp, "model.zip")
++        urllib.request.urlretrieve(URL, archive)
++        with zipfile.ZipFile(archive) as package:
++            package.extractall(tmp)
++        if not complete(Path(tmp, NAME)):
++            raise RuntimeError("le modèle téléchargé est incomplet")
++        shutil.rmtree(target, ignore_errors=True)
++        target.parent.mkdir(parents=True, exist_ok=True)
++        shutil.move(str(Path(tmp, NAME)), str(target))
++
++
++def readable_path(folder: Path) -> Path:
++    """Vosk n'ouvre pas les chemins avec accents sous Windows : on en fait une copie."""
++    if str(folder).isascii():
++        return folder
++    base = os.environ.get("PROGRAMDATA") or tempfile.gettempdir()
++    copy = Path(base, "Luxion", "vosk-fr")
++    if not complete(copy):
++        shutil.rmtree(copy, ignore_errors=True)
++        shutil.copytree(folder, copy)
++    return copy
++
++
++def load(factory, status=lambda text: None, folder: Path = MODEL_DIR, fetch=download):
++    """Charge le modèle ; s'il est absent ou abîmé, le retélécharge une fois."""
++    def attempt():
++        return factory(str(readable_path(folder)))
++
++    if complete(folder):
++        try:
++            return attempt()
++        except Exception:
++            status("Le modèle vocal est abîmé, je le répare…")
++    else:
++        status("Il manque le modèle vocal, je le télécharge (environ 40 Mo)…")
++    try:
++        fetch(folder)
++        shutil.rmtree(Path(os.environ.get("PROGRAMDATA") or tempfile.gettempdir(),
++                           "Luxion", "vosk-fr"), ignore_errors=True)
++        return attempt()
++    except OSError as error:
++        raise RuntimeError(f"téléchargement du modèle impossible ({error})") from error
++    except Exception as error:
++        raise RuntimeError(f"modèle vocal illisible dans {folder} ({error})") from error
+diff --git a/services/voice.py b/services/voice.py
+index 41f6ddc..b7ffe18 100644
+--- a/services/voice.py
++++ b/services/voice.py
+@@ -9,8 +9,8 @@ from PySide6.QtCore import QLocale, QObject, QThread, Signal
+ 
+ from core.config import ROOT
+ from core.speech import STOP, clean
++from services import speech_model
+ 
+-MODEL_DIR = ROOT / "models" / "fr"
+ TOM = ROOT / "models" / "voix" / "fr_FR-tom-medium.onnx"
+ 
+ 
+@@ -44,6 +44,7 @@ class Listener(QThread):
+     heard = Signal(str, str)  # première écoute, écoute précise (ou « »)
+     failed = Signal(str)
+     stop_heard = Signal()
++    status = Signal(str)    # préparation ou réparation du modèle
+     level = Signal(int)     # volume 0-100, seulement pendant un test
+     partial = Signal(str)   # ce qui est en train d'être compris, pendant un test
+ 
+@@ -60,10 +61,8 @@ class Listener(QThread):
+         try:
+             import sounddevice as sd
+             import vosk
+-            if not MODEL_DIR.exists():
+-                raise RuntimeError("modèle absent, relance installer.bat")
+             vosk.SetLogLevel(-1)
+-            self.model = self.model or vosk.Model(str(MODEL_DIR))
++            self.model = self.model or speech_model.load(vosk.Model, self.status.emit)
+             device = find_device(sd, self.device)
+             rate = int(sd.query_devices(device, "input")["default_samplerate"])
+             rec = vosk.KaldiRecognizer(self.model, rate)
+diff --git a/tests/test_model.py b/tests/test_model.py
+new file mode 100644
+index 0000000..996b8a0
+--- /dev/null
++++ b/tests/test_model.py
+@@ -0,0 +1,54 @@
++import tempfile
++import unittest
++from pathlib import Path
++
++from services import speech_model as sm
++
++
++def build(folder):
++    for name in ("am/final.mdl", "conf/model.conf", "graph/HCLr.fst"):
++        (folder / name).parent.mkdir(parents=True, exist_ok=True)
++        (folder / name).write_text("x")
++
++
++class Model(unittest.TestCase):
++    def setUp(self):
++        self.tmp = Path(tempfile.mkdtemp())
++        self.fetched = []
++
++    def fetch(self, folder):
++        self.fetched.append(folder)
++        build(folder)
++        (folder / "ok").write_text("x")
++
++    def factory(self, path):
++        if not (Path(path) / "ok").exists():
++            raise Exception("Failed to create a model")
++        return path
++
++    def test_missing_is_downloaded(self):
++        sm.load(self.factory, folder=self.tmp / "fr", fetch=self.fetch)
++        self.assertEqual(len(self.fetched), 1)
++
++    def test_broken_is_repaired(self):
++        build(self.tmp / "fr")
++        messages = []
++        sm.load(self.factory, messages.append, self.tmp / "fr", self.fetch)
++        self.assertEqual(len(self.fetched), 1)
++        self.assertIn("répare", messages[0])
++
++    def test_good_model_is_not_downloaded_again(self):
++        self.fetch(self.tmp / "fr")
++        self.fetched.clear()
++        sm.load(self.factory, folder=self.tmp / "fr", fetch=self.fetch)
++        self.assertEqual(self.fetched, [])
++
++    def test_accented_path_is_copied(self):
++        folder = self.tmp / "Téléchargé" / "fr"
++        self.fetch(folder)
++        path = sm.load(self.factory, folder=folder, fetch=self.fetch)
++        self.assertTrue(path.isascii())
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/ui/mic_tab.py b/ui/mic_tab.py
+index a8c4d77..1bb260a 100644
+--- a/ui/mic_tab.py
++++ b/ui/mic_tab.py
+@@ -65,6 +65,11 @@ class MicTab(QWidget):
+             return "⚠️ Je t'entends, mais très bas. Rapproche le micro ou monte son volume."
+         return "✅ Je t'entends bien."
+ 
++    def notice(self, message: str):
++        self.verdict.setText(message)
++        if self.testing:
++            self.timer.start()  # la préparation ne compte pas dans les 30 s
++
+     def set_level(self, value: int):
+         if self.testing:
+             self.peak = max(self.peak, value)
+-- 
+2.43.0
+

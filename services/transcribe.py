@@ -10,10 +10,13 @@ MODELS = ROOT / "models" / "whisper"
 class Transcriber:
     def __init__(self, size: str, words=()):
         self.path = MODELS / size
-        # aide Whisper à écrire correctement les noms propres
-        self.prompt = "Luxion, Discord, Chrome, Brave, VS Code. " + ", ".join(list(words)[:30])
+        self.set_words(words)
         self.model = None
         self.available = (self.path / "model.bin").exists()
+
+    def set_words(self, words):
+        """Aide Whisper à écrire correctement les noms propres."""
+        self.prompt = "Luxion, Discord, Chrome, Brave, VS Code. " + ", ".join(list(words)[:30])
 
     def text(self, audio: bytes, rate: int) -> str:
         """Renvoie « » si Whisper ne peut pas : on garde alors la première écoute."""

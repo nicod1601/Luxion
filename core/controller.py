@@ -9,10 +9,12 @@ from datetime import datetime, timedelta
 
 from PySide6.QtCore import QProcess, QStandardPaths, QTimer
 from PySide6.QtGui import QCursor, QGuiApplication
+from PySide6.QtWidgets import QFileDialog
 
 from core.aide import suggest
 from core.commands import parse
 from core.config import DATA_DIR, ROOT
+from core.editor import PROMPTS, SHORTCUTS, Editor
 from core.intent import Memory, chat, teaching
 from core.speech import (SLEEP, STOP, clean, find_wake, normalize, speakable, strip_punctuation,
                          words_to_digits)
@@ -28,6 +30,7 @@ from services.presence import BreakWatch, idle_seconds
 from services.transcribe import Transcriber
 from services.voice import Listener, Speaker, microphones
 from services.weather import Weather
+from ui import avatar
 from ui.cleanup import Cleanup
 from ui.command_bar import CommandBar
 from ui.confirm import Confirm
@@ -45,7 +48,13 @@ EFFECTS = {"ouvrir": "lancer", "chercher": "chercher", "trouver": "chercher", "m
            "maj": "reflexion", "installer": "reflexion", "discord_micro": "micro",
            "discord_casque": "son", "discord_message": "message", "discord_aller": "message",
            "composer": "message", "ranger": "fichier", "effacer": "fichier", "vider": "fichier",
-           "eteindre": "energie", "redemarrer": "energie", "veille_pc": "energie"}
+           "eteindre": "energie", "redemarrer": "energie", "veille_pc": "energie",
+           "actualiser_applis": "chercher", "vs_ouvrir": "lancer", "vs_chercher": "chercher",
+           "vs_fichier": "chercher", "vs_expliquer": "reflexion", "vs_erreur": "chercher",
+           "vs_commit": "ecrire", "vs_formater": "ecrire", "vs_commenter": "ecrire"}
+EDITOR_ORDERS = {*SHORTCUTS, *PROMPTS, "vs_projets", "vs_ouvrir", "vs_git", "vs_commit",
+                 "vs_expliquer", "vs_erreur"}
+PICTURE = DATA_DIR / "apparence.png"
 
 
 class Controller:
@@ -61,13 +70,27 @@ class Controller:
         self.weather.done.connect(self.say)
         self.bar = CommandBar(config["nom"])  # saisie rapide (clic droit)
         self.search_until = 0.0  # il attend le texte d'une recherche
-        self.apps = apps.scan()
+        desktops = [files.FOLDERS["bureau"]]
+        if os.environ.get("PUBLIC"):
+            desktops.append(os.path.join(os.environ["PUBLIC"], "Desktop"))
+        self.library = apps.Library(DATA_DIR, desktops, config["dossiers_applis"])
+        self.apps = self.library.apps  # la dernière analyse, disponible tout de suite
+        self.pending_app = None  # demandée avant d'être connue
         self.panel.set_apps(self.apps)
-        self.speaker = Speaker(config["voix"], float(config["debit"]))
+        self.settings_file = DATA_DIR / "reglages.json"
+        try:
+            settings = json.loads(self.settings_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            settings = {}
+        self.speaker = Speaker(config["voix"], float(config["debit"]),
+                               settings.get("voix_moteur", config["voix_moteur"]), config["voix_nom"])
+        self.speaker.notice.connect(self.robot.say)
         self.last_said = ""
         self.memory = Memory()
         self.assistant = Assistant(config["ia_modele"])
         self.assistant.done.connect(self.ai_answer)
+        self.editor = Editor(self)
+        self.assistant.explained.connect(self.editor.explained)
         self.order_number = 0  # une réponse de l'IA arrivée trop tard est ignorée
         self.discord = Discord(float(config["lenteur_discord"]))
         self.discord.done.connect(self.discord_done)
@@ -80,7 +103,8 @@ class Controller:
         transcriber = None
         if config["precision"] != "non":
             names = [c["name"] for c in sorted(self.contacts.items, key=lambda c: -c["uses"])[:20]]
-            transcriber = Transcriber(config["precision"], names + list(self.apps))
+            transcriber = Transcriber(config["precision"], names + self.library.favorites())
+        self.transcriber, self.contact_names = transcriber, names if transcriber else []
         self.listener = Listener(transcriber, self.is_for_me)
         self.mic_file = DATA_DIR / "micro.txt"
         try:
@@ -98,6 +122,12 @@ class Controller:
         self.awake_until = 0.0
         self.awake_timer = QTimer(singleShot=True, interval=8000, timeout=self.rest)
         self.tray = Tray(config["nom"], autostart.is_enabled())
+        self.show_picture()
+        self.tray.choose_picture.connect(self.choose_picture)
+        self.tray.reset_picture.connect(self.reset_picture)
+        self.tray.add_app.connect(self.add_app)
+        self.tray.voice.connect(self.change_voice)
+        self.library.changed.connect(self.apps_changed)
         self.notes = Notes()
         self.self_updater = selfupdate.SelfUpdater()
         self.self_updater.done.connect(self.self_updated)
@@ -143,6 +173,7 @@ class Controller:
     def start(self):
         self.robot.show()
         self.tray.show()
+        self.library.refresh()
         self.break_timer.start()
         self.reminder_timer.start()
         self.set_watch(self.config["observer_activite"])
@@ -480,6 +511,8 @@ class Controller:
     def hush(self):
         self.awake_until = self.search_until = 0.0
         self.speaker.stop()
+        self.editor.cancel()
+        self.pending_app = None
         self.confirm.answer(False)
         self.discord.cancel()
         self.cleanup.cancel()
@@ -490,6 +523,8 @@ class Controller:
     def sleep(self):
         if self.asleep:
             return
+        self.editor.cancel()
+        self.pending_app = None
         self.confirm.answer(False)
         self.discord.cancel()
         self.cleanup.cancel()
@@ -537,10 +572,73 @@ class Controller:
         if self.asleep:
             return
         try:
-            os.startfile(self.apps[name])
-            self.say(f"Je lance {name}.")
-        except (OSError, AttributeError):
+            apps.start(self.apps[name])
+        except (OSError, AttributeError, KeyError):
             self.say(f"Impossible de lancer {name}.")
+            return
+        self.library.used(name)
+        self.say(random.choice((f"Je lance {name}.", f"C'est parti pour {name}.", f"{name}, ça arrive.")))
+
+    def open_app(self, spoken: str, retry: bool = True):
+        name = apps.canonical(spoken, self.config["alias"])
+        site = "." in name and " " not in name
+        found = None if site else self.library.find(apps.FULL_NAMES.get(name, name))
+        if found:
+            self.launch(found)
+        elif (retry and not site and name not in actions.APPS
+              and (self.library.scanning or time.monotonic() - self.library.scanned_at > 60)):
+            self.pending_app = spoken  # peut-être installée depuis la dernière analyse
+            self.robot.say("Je cherche dans tes applications…")
+            self.library.refresh()
+        else:
+            self.say(actions.open_target(name))
+
+    def apps_changed(self):
+        self.apps = self.library.apps
+        self.panel.set_apps(self.apps)
+        if self.transcriber:
+            self.transcriber.set_words(self.contact_names + self.library.favorites())
+        pending, self.pending_app = self.pending_app, None
+        if pending and not self.asleep:
+            self.open_app(pending, retry=False)
+
+    def add_app(self):
+        path, _ = QFileDialog.getOpenFileName(None, "Quelle application ?", "",
+                                              "Applications (*.exe *.lnk *.url *.bat)")
+        if path:
+            self.say(f"J'ai ajouté {self.library.add(path)}.")
+
+    # --- apparence et voix
+    def show_picture(self):
+        picture = avatar.load(PICTURE)
+        self.robot.set_picture(picture)
+        self.tray.set_picture(picture)
+
+    def choose_picture(self):
+        path, _ = QFileDialog.getOpenFileName(None, "Choisis son apparence", "",
+                                              "Images (*.png *.jpg *.jpeg *.webp *.bmp)")
+        if not path:
+            return
+        if avatar.prepare(path, PICTURE):
+            self.show_picture()
+            self.say("Voilà mon nouveau visage.")
+        else:
+            self.say("Je n'arrive pas à lire cette image.")
+
+    def reset_picture(self):
+        PICTURE.unlink(missing_ok=True)
+        self.show_picture()
+
+    def change_voice(self, mode: str):
+        self.speaker.set_mode(mode)
+        try:
+            self.settings_file.write_text(json.dumps({"voix_moteur": mode}), encoding="utf-8")
+        except OSError as error:
+            print(f"Réglage non gardé : {error}")
+        if mode == "naturelle":
+            self.say("Voix naturelle. Ce que je dis à voix haute est envoyé à Microsoft.")
+        else:
+            self.say(self.speaker.description())
 
     def check_updates(self):
         self.robot.set_state("pense")
@@ -732,12 +830,16 @@ class Controller:
                 except (OSError, AttributeError):
                     self.say("Impossible d'ouvrir ce dossier.")
                 return
-            name = apps.canonical(cmd.arg, self.config["alias"])
-            found = apps.find(apps.FULL_NAMES.get(name, name), self.apps)
-            if found:
-                self.launch(found)
-            else:
-                self.say(actions.open_target(name))
+            self.open_app(cmd.arg)
+        elif cmd.action in EDITOR_ORDERS:
+            self.editor.run(cmd)
+        elif cmd.action == "actualiser_applis":
+            self.library.refresh()
+            self.say("Je relis la liste de tes applications.")
+        elif cmd.action == "voix":
+            self.change_voice(cmd.arg.split()[-1].lower())
+        elif cmd.action == "quelle_voix":
+            self.say(self.speaker.description())
         elif cmd.action == "installer":
             self.install_updates()
         elif cmd.action == "apprendre":

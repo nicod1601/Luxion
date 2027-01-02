@@ -1,0 +1,684 @@
+From 13d92642fa4c628a2464b0f178e6a76cc0c7b6c1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 2 Jan 2027 12:20:36 +0100
+Subject: [PATCH] Comprend les tournures naturelles, apprend tes phrases, IA
+ locale facultative
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01HV67hxzftQgmW99DwFgoiN
+---
+ README.md            |  11 ++
+ core/aide.py         |   4 +
+ core/commands.py     |   1 +
+ core/config.py       |   2 +-
+ core/controller.py   |  92 +++++++++++++++--
+ core/intent.py       | 236 +++++++++++++++++++++++++++++++++++++++++++
+ core/understand.py   |  36 ++++++-
+ services/ai.py       |  57 +++++++++++
+ tests/test_intent.py |  94 +++++++++++++++++
+ 9 files changed, 518 insertions(+), 15 deletions(-)
+ create mode 100644 core/intent.py
+ create mode 100644 services/ai.py
+ create mode 100644 tests/test_intent.py
+
+diff --git a/README.md b/README.md
+index 11dd7a0..e27c437 100644
+--- a/README.md
++++ b/README.md
+@@ -88,6 +88,17 @@ Discord trop rapide pour ton PC ? Mets `"lenteur_discord": 1.5` dans `config.jso
+ « Failed to create a model » : Luxion répare le modèle vocal seul (connexion nécessaire) et
+ contourne les chemins avec accents. Le modèle réparé est rangé dans `%LOCALAPPDATA%\Luxion`.
+ 
++## Parle naturellement
++« tu peux mettre plus fort », « il va pleuvoir à Rouen ? », « dis à Paul que j'arrive »,
++« fais-moi penser à sortir le chien dans 10 min », « c'est quoi un trou noir ».
++
++Une phrase à toi ? `quand je dis mode nuit, fais baisse le son` (gardé dans `data/appris.json`).
++
++### IA locale (facultative, gratuite)
++Pour les phrases vraiment libres, installe [Ollama](https://ollama.com) puis, dans un terminal,
++`ollama pull qwen2.5:3b` (environ 2 Go). Luxion l'utilise tout seul, sans rien envoyer sur internet.
++Ce qu'elle propose est confirmé avant toute action qui compte. `"ia": false` pour la couper.
++
+ ## Nouveautés
+ - `météo à Rouen` (seul le nom de la ville est envoyé, à Open-Meteo).
+ - `combien font 12 fois 7`, `quelle heure est-il`, `minuteur 5 minutes`.
+diff --git a/core/aide.py b/core/aide.py
+index 6a0d9d2..d1deacc 100644
+--- a/core/aide.py
++++ b/core/aide.py
+@@ -55,6 +55,10 @@ ENTRIES = [
+     Entry("Mon PC", "mets le pc en veille", "Après ton accord", "mets le pc en veille", False),
+     Entry("Pratique", "ouvre téléchargements", "Ouvre un dossier", "ouvre téléchargements"),
+     Entry("Voix", "teste mon micro", "Vérifie qu'il t'entend", "teste mon micro"),
++    Entry("Luxion", "quand je dis <phrase>, fais <ordre>", "Lui apprendre ta façon",
++          "quand je dis ", False),
++    Entry("Luxion", "oublie ce que tu as appris", "Efface tes phrases",
++          "oublie ce que tu as appris", False),
+     Entry("Voix", "répète", "Redit la dernière phrase", "répète"),
+     Entry("Voix", "parle plus vite", "Aussi : plus lentement", "parle plus vite"),
+     Entry("Déplacement", "viens", "Vient vers la souris", "viens"),
+diff --git a/core/commands.py b/core/commands.py
+index f86bd0f..60b5d77 100644
+--- a/core/commands.py
++++ b/core/commands.py
+@@ -43,6 +43,7 @@ PATTERNS = [
+     (r"^(?:les |liste les )?salons (?:de|du serveur|sur(?: le serveur)?) (.+)$", "salons"),
+     (r"^ajoute (le serveur|le salon|mon ami|mon amie) (.+)$", "ajouter_type"),
+     (r"^(?:teste?[rz]? (?:mon |le )?micro|test (?:du |de mon )?micro|(?:est[- ]ce que )?tu m'entends)\s*\??$", "test_micro"),
++    (r"^oublie (?:tout )?ce que (?:tu as|je t'ai) appris$", "oublier"),
+     (r"^(?:coupe|remets?|active|d[ée]sactive)(?:[- ]moi)? (?:mon |le )?micro(?: (?:sur |de )?discord)?$", "discord_micro"),
+     (r"^(?:(?:coupe|remets?|active|d[ée]sactive) (?:mon |le )?casque|(?:mode )?sourdine)(?: (?:sur |de )?discord)?$", "discord_casque"),
+     (r"^(?:envoie|[ée]cris|pr[ée]pare)(?: un)?(?: message)?(?: sur discord)? (?:à|au(?= salon| canal)) (.+?)(?: sur discord)? ?(?::| que | pour (?:lui )?dire(?: que)? )\s*(.+)$", "discord_message"),
+diff --git a/core/config.py b/core/config.py
+index 7c9ddff..0b87470 100644
+--- a/core/config.py
++++ b/core/config.py
+@@ -5,7 +5,7 @@ from pathlib import Path
+ ROOT = Path(__file__).resolve().parent.parent
+ DATA_DIR = ROOT / "data"
+ DEFAULTS = {"nom": "Luxion", "taille": 150, "vitesse": 6, "voix": True, "ecoute": True, "alias": {}, "afficher_entendu": False,
+-            "observer_activite": True, "ville": "", "lenteur_discord": 1.0, "precision": "small", "debit": 1.0, "routines": {}, "rappel_pause_minutes": 60}
++            "observer_activite": True, "ville": "", "ia": True, "ia_modele": "", "lenteur_discord": 1.0, "precision": "small", "debit": 1.0, "routines": {}, "rappel_pause_minutes": 60}
+ 
+ 
+ def load_config() -> dict:
+diff --git a/core/controller.py b/core/controller.py
+index 6dc2d69..d920923 100644
+--- a/core/controller.py
++++ b/core/controller.py
+@@ -13,12 +13,14 @@ from PySide6.QtGui import QCursor, QGuiApplication
+ from core.aide import suggest
+ from core.commands import parse
+ from core.config import DATA_DIR, ROOT
++from core.intent import Memory, chat, teaching
+ from core.speech import (SLEEP, STOP, clean, find_wake, normalize, speakable, strip_punctuation,
+                          words_to_digits)
+-from core.understand import SAFE, polish, split
++from core.understand import ASK_FIRST, SAFE, polish, resolve, split
+ from services import (actions, apps, autostart, calc, files, media, power, reminders, selfupdate,
+                       updates, windows)
+ from services.activity import ActivityTracker
++from services.ai import Assistant
+ from services.contacts import Contacts, parse_target
+ from services.discord import Discord
+ from services.notes import Notes
+@@ -63,6 +65,10 @@ class Controller:
+         self.panel.set_apps(self.apps)
+         self.speaker = Speaker(config["voix"], float(config["debit"]))
+         self.last_said = ""
++        self.memory = Memory()
++        self.assistant = Assistant(config["ia_modele"])
++        self.assistant.done.connect(self.ai_answer)
++        self.order_number = 0  # une réponse de l'IA arrivée trop tard est ignorée
+         self.discord = Discord(float(config["lenteur_discord"]))
+         self.discord.done.connect(self.discord_done)
+         self.discord.step.connect(self.show_step)
+@@ -257,12 +263,77 @@ class Controller:
+             # une réponse attendue (recherche, confirmation) est gardée telle quelle
+             if (time.monotonic() >= self.search_until and not self.cleanup.isVisible()
+                     and not self.confirm.isVisible()):
+-                text = polish(text)
+-                for part in split(text):
+-                    self.execute(part)
++                self.understand(text)
+             else:
+                 self.execute(text)
+ 
++    # --- compréhension
++    def understand(self, text: str):
++        self.order_number += 1
++        lesson = teaching(text)
++        if lesson:
++            self.learn_phrase(*lesson)
++            return
++        learned = self.memory.recall(text)
++        if not learned:
++            answers = chat(text)
++            if answers:
++                self.robot.feel("content")
++                self.say(random.choice(answers))
++                return
++        text = text if learned else polish(text)
++        parts = split(text, self.memory)
++        for part in parts:
++            if len(parts) == 1 and part != text:
++                self.run_guess(part, learned=bool(learned))
++            else:
++                self.execute(part)
++
++    def run_guess(self, order: str, learned: bool = False, said: str = ""):
++        """Exécute un ordre deviné ; ce qui est délicat est d'abord confirmé."""
++        self.panel.add_line(self.config["nom"], f"(compris : {order})")
++
++        def go():
++            if said:
++                self.memory.learn(said, order)  # tu as dit oui : retenu
++            self.execute(order)
++
++        if not learned and parse(order).action in ASK_FIRST:
++            self.ask("Tu voulais dire ça ?", order, go)
++            self.say(f"Tu veux dire « {order} » ?")
++        else:
++            self.execute(order)
++
++    def learn_phrase(self, said: str, order: str):
++        order = resolve(order)
++        if parse(order).action == "inconnu" or teaching(order):
++            self.say(f"Je ne sais pas faire « {order} ». Donne-moi un ordre de l'aide.")
++            return
++        self.memory.learn(said, order)
++        self.robot.feel("content")
++        self.say(f"Compris : « {said} » voudra dire « {order} ».")
++
++    def ai_answer(self, number: int, said: str, order: str):
++        if number != self.order_number or self.asleep:
++            return
++        self.rest()
++        if not order or parse(order).action == "inconnu" or teaching(order):
++            self.not_understood(said)
++            return
++        # l'IA peut se tromper : tout ce qui n'est pas anodin est confirmé
++        if parse(order).action in SAFE:
++            self.run_guess(order)
++        else:
++            self.ask("Tu voulais dire ça ?", order,
++                     lambda: (self.memory.learn(said, order), self.execute(order)))
++            self.say(f"Tu veux dire « {order} » ?")
++
++    def not_understood(self, text: str):
++        self.robot.feel("triste")
++        entry = suggest(text)
++        hint = f" Essaie : « {entry.usage} »." if entry else ""
++        self.say(f"Je n'ai pas compris.{hint} Tu peux m'apprendre : « quand je dis …, fais … ».")
++
+     def is_for_me(self, text: str) -> bool:
+         """Décide si la seconde écoute vaut la peine (appelé par le fil audio)."""
+         said = clean(text)
+@@ -729,6 +800,10 @@ class Controller:
+                 ctypes.windll.user32.LockWorkStation()
+             except (AttributeError, OSError):
+                 self.say("Impossible de verrouiller.")
++        elif cmd.action == "oublier":
++            self.ask("Oublier tes phrases ?", f"{len(self.memory.items)} phrase(s) apprise(s).",
++                     self.memory.clear)
++            self.say("J'oublie tout ce que tu m'as appris ? Dis oui ou non.")
+         elif cmd.action == "test_micro":
+             self.open_panel()
+             self.panel.show_mic_test()
+@@ -843,9 +918,8 @@ class Controller:
+             self.say(actions.system_status())
+         elif cmd.action == "quitter":
+             self.app.quit()
++        elif self.config["ia"]:
++            self.robot.set_state("pense")
++            self.assistant.ask(self.order_number, cmd.arg)
+         else:
+-            entry = suggest(cmd.arg)
+-            if entry:
+-                self.say(f"Je n'ai pas compris. Essaie : « {entry.usage} ».")
+-            else:
+-                self.say("Je n'ai pas compris. Écris « aide » pour voir mes ordres.")
++            self.not_understood(cmd.arg)
+diff --git a/core/intent.py b/core/intent.py
+new file mode 100644
+index 0000000..9508d6a
+--- /dev/null
++++ b/core/intent.py
+@@ -0,0 +1,236 @@
++"""Comprend ce que tu veux dire, même sans les mots exacts.
++
++Chaque règle transforme une tournure en un ordre que Luxion connaît déjà.
++Les règles doivent couvrir TOUTE la phrase : un bout reconnu ne suffit pas.
++"""
++import difflib
++import json
++import re
++import unicodedata
++
++from core.config import DATA_DIR
++
++
++def fold(text: str) -> str:
++    """Minuscules sans accents, de même longueur que le texte (pour reprendre tes mots)."""
++    out = []
++    for char in text:
++        base = unicodedata.normalize("NFD", char)[0].lower()[:1] or char
++        out.append({"’": "'", "-": " "}.get(base, base))
++    return "".join(out)
++
++
++START = re.compile(
++    r"^(?:(?:euh|heu|alors|bon|dis(?: moi)?(?= (?:tu|est|peux|luxion))|hey|he|ok|s'il te plait|stp|luxion)[ ,]+"
++    r"|(?:est ce que )?(?:tu )?(?:peux|pourrais|pourras|veux bien|voudrais bien)(?: tu)? (?:me |m')?"
++    r"|(?:j'aimerais|j'aimerai|je voudrais|je veux) (?:bien )?que tu (?:me |m')?"
++    r"|(?:j'aimerais|j'aimerai|je voudrais) (?:bien )?(?=savoir|voir|aller|ecouter|parler|envoyer|ouvrir)"
++    r"|il faut que tu |essaye de |essaie de )+")
++END = re.compile(r"(?:[ ,]+(?:s'il te plait|stp|merci(?: beaucoup)?|luxion|pour moi|maintenant|"
++                 r"tout de suite|vite fait)|[ ]*[?!.]+)+$")
++
++
++# « tu peux monter le son » : après « tu peux », le verbe est à l'infinitif
++VERBS = {"mettre": "mets", "monter": "monte", "augmenter": "augmente", "baisser": "baisse",
++         "couper": "coupe", "ouvrir": "ouvre", "lancer": "lance", "fermer": "ferme", "dire": "dis",
++         "donner": "donne", "eteindre": "éteins", "redemarrer": "redémarre", "envoyer": "envoie",
++         "prendre": "prends", "faire": "fais", "verrouiller": "verrouille", "arreter": "arrête",
++         "demarrer": "démarre", "chercher": "cherche", "trouver": "trouve", "prevenir": "préviens"}
++
++
++def trim(text: str) -> str:
++    """Retire politesse et hésitations au début et à la fin."""
++    text = " ".join(text.split())
++    for _ in range(3):
++        start = START.match(fold(text))
++        if start:
++            asked = re.search(r"peux|pourr|veu|que tu|faut|essa", start[0])
++            text = text[start.end():]
++            first = fold(text).split(" ", 1)[0]
++            if asked and first in VERBS:
++                text = VERBS[first] + text[len(first):]
++        end = END.search(fold(text))
++        if end and end.start() > 0:
++            text = text[:end.start()]
++    return text
++
++
++P = r"(?: un peu| encore| beaucoup)?"
++SON = r"(?:le |la |du |de la |ce )?(?:son|volume|musique)"
++MEDIA = r"(?:la |le |cette |ce )?(?:musique|video|chanson|son|film|piste|lecture)"
++PC = r"(?:mon |le |l')?(?:pc|ordi|ordinateur|machine)"
++
++# (tournure, ordre). {0}, {1} reprennent tes propres mots.
++RULES = [
++    # phrases qui contiennent une négation : elles passent avant le filtre
++    (r"(?:on |je )?n'?(?:y )?entends? (?:rien|pas assez)(?: du tout)?", "monte le son"),
++    (r"(?:je (?:ne )?veux )?(?:plus|pas) qu'on m'entende", "coupe mon micro"),
++    (r"n'oublie pas (?:de me |de )?(.+) (dans \d+ ?(?:min(?:utes?)?|h(?:eures?)?)|(?:demain )?a \d{1,2} ?h ?\d*)",
++     "rappelle-moi de {0} {1}"),
++    (r"(?:n'oublie pas|retiens|souviens toi|garde en tete|pense a noter) (?:que |qu'|de )?(.+)", "note {0}"),
++]
++RULES += [(r"(?:bouge (?:pas|plus)|ne bouge (?:pas|plus))", "reste")]
++NEGATIVE_RULES = len(RULES)
++RULES += [
++    # --- Discord (avant les règles générales)
++    (r"(?:dis|previens|ecris|repond[s]?|envoie) (?:a )?(?!moi\b|nous\b)(.+?) (?:que |qu'|: ?)(.+)",
++     "envoie à {0} que {1}"),
++    (r"(?:parler|discuter|tchater|chatter) (?:a|avec) (.+)", "va voir mon ami {0}"),
++    (r"(?:je veux |on va )(?:parler|discuter) (?:a|avec) (.+)", "va voir mon ami {0}"),
++    (r"(?:ouvre|montre)(?: moi)? (?:la |ma )?(?:conversation|discussion|discut) (?:de|avec) (.+)",
++     "va voir mon ami {0}"),
++    (r"(?:mute|demute|rends)[ ]?(?:moi)?(?: muet)?(?: sur discord)?|(?:coupe|ferme) moi le micro",
++     "coupe mon micro"),
++    (r"(?:je veux |)(?:plus )?(?:entendre personne|les entendre)|mets? moi en sourdine", "coupe le casque"),
++    # --- son et musique
++    (rf"(?:(?:mets?|monte|augmente|remonte|pousse)(?: moi)?{P} )?(?:{SON}{P} )?plus fort{P}"
++     rf"|(?:monte|augmente|remonte|pousse)(?: moi)?{P} {SON}{P}|c'est (?:trop )?(?:bas|faible)", "monte le son"),
++    (rf"(?:(?:mets?|baisse|diminue)(?: moi)?{P} )?(?:{SON}{P} )?moins fort{P}"
++     rf"|(?:baisse|diminue|reduis)(?: moi)?{P} {SON}{P}|c'est (?:beaucoup )?trop fort|(?:ca )?fait trop de bruit",
++     "baisse le son"),
++    (rf"(?:coupe|desactive|eteins|enleve)(?: moi)? {SON}|silence total", "coupe le son"),
++    (rf"(?:(?:mets?|met)(?: moi)? )?(?:{MEDIA} )?(?:en )?pause(?: {MEDIA})?"
++     rf"|(?:arrete|stoppe|stop|relance|reprends?|remets?|continue|joue|lance)(?: moi)? {MEDIA}", "mets en pause"),
++    (rf"(?:passe|change|saute|zappe)(?: de| a la| au)? ?{MEDIA}(?: suivante?)?|(?:la )?suivante"
++     rf"|{MEDIA} d'apres", "musique suivante"),
++    (rf"(?:reviens a |remets? )?{MEDIA} (?:d'avant|precedente?)", "musique précédente"),
++    # --- infos
++    (r"(?:(?:donne|dis)(?: moi)? |t'as |tu as |avoir |savoir )?l'heure|il est quelle heure|quelle heure",
++     "quelle heure est-il"),
++    (r"(?:(?:donne|dis)(?: moi)? )?(?:la date|quel jour)(?: (?:on est|sommes nous|d'aujourd'hui))?"
++     r"|on est le combien", "quel jour on est"),
++    (r"(?:est ce qu'il |il )?(?:va (?:t il )?(?:pleuvoir|neiger|faire (?:beau|chaud|froid))|fait (?:t )?(?:il )?(?:beau|chaud|froid|quel temps))"
++     r"(?: aujourd'hui)?(?: (?:a|sur) (.+))?", "météo à {0}"),
++    (r"(?:(?:donne|montre|dis)(?: moi)? |ouvre )?(?:la )?meteo(?: (?:a|de|pour) (.+))?", "météo à {0}"),
++    (r"(?:(?:donne|dis)(?: moi)? )?combien (?:ca )?(?:font|fait) (.+)", "combien font {0}"),
++    # --- PC
++    (rf"{PC} (?:rame|est lent|bug|lague|chauffe)(?: beaucoup)?|comment (?:va|se porte) {PC}"
++     r"|(?:c'est quoi )?(?:l'etat|la batterie)(?: .*)?|il (?:me )?reste combien de batterie", "état pc"),
++    (r"(?:j'ai passe |ca fait )?combien de temps (?:sur|que|j'ai passe).*|qu'est ce que j'ai fait.*"
++     r"|(?:montre|donne)(?: moi)? (?:mon )?(?:bilan|resume)(?: du jour)?", "bilan"),
++    (r"(?:prends?|fais)(?: moi)? (?:une )?(?:photo|image|copie|capture) (?:de )?(?:mon |l')?ecran"
++     r"|screenshot|screen", "capture d'écran"),
++    (r"(?:cache|ferme|reduis|vire|enleve) (?:tout(?:es les fenetres)?|les fenetres)|je veux voir (?:le|mon) bureau",
++     "réduis tout"),
++    (rf"(?:eteins|arrete|coupe) (?:tout|{PC})|je vais (?:me coucher|dormir) eteins.*", "éteins le pc"),
++    (rf"(?:redemarre|relance|reboot) {PC}", "redémarre le pc"),
++    (rf"(?:verrouille|bloque) (?:tout|{PC}|l'ecran|la session)", "verrouille le pc"),
++    (rf"mets? (?:{PC} |tout )?en veille", "mets le pc en veille"),
++    # --- notes, rappels, fichiers
++    (r"(?:fais|fait) moi penser (?:a |de )?(.+) (dans .+|(?:demain )?a \d.*)", "rappelle-moi de {0} {1}"),
++    (r"(?:previens|avertis|reveille)(?: moi)? (dans .+?|(?:demain )?a \d{1,2} ?h ?\d*)(?: (?:de|pour|que) (.+))?",
++     "rappelle-moi {0} {1}"),
++    (r"(?:ecris|ajoute|mets|marque)(?: moi)?(?: ca)? dans mes notes ?(?:que |: ?)?(.+)"
++     r"|(?:prends|fais) (?:une )?note ?(?:que |de |: ?)?(.+)", "note {0}{1}"),
++    (r"(?:j'ai perdu|je (?:ne )?trouve (?:plus|pas)|retrouve(?: moi)?|cherche)"
++     r" (?:mon |le |ma )?(?:fichier|dossier|document) (.+)", "trouve {0}"),
++    (r"(?:fais|trie|range|nettoie|organise)(?: moi)?(?: le menage dans)? (?:mes |les |le dossier )(telechargements)",
++     "range téléchargements"),
++    (r"(?:(?:redis|repete)(?: moi)?.*|qu'est ce que tu (?:as|viens de) di(?:s|t)|pardon|quoi|hein)", "répète"),
++    # --- internet et applis
++    (r"(?:je (?:veux|voudrais) savoir|savoir) (.+)", "cherche {0}"),
++    (r"((?:c'est quoi|qu'est ce (?:que|qu')|qui est|qui etait|comment (?:faire|on fait)|pourquoi) .+)",
++     "cherche {0}"),
++    (r"(?:trouve|regarde)(?: moi)? (.+) sur (?:internet|google|le net|le web)", "cherche {0}"),
++    (r"(?:voir|regarder|ecouter) (?:un |une |des )?(.+) sur youtube", "cherche {0} youtube"),
++    (r"(?:va|aller|emmene moi|mets? moi|amene moi) sur (.+\.[a-z]{2,})", "ouvre {0}"),
++    (r"(?:va|aller|emmene moi|mets? moi|amene moi) sur (youtube|google|twitch|netflix|spotify)",
++     "ouvre {0}.com"),
++    (r"(?:j'ai envie de |je veux )?(?:jouer a|lancer|ouvrir) (.+)", "ouvre {0}"),
++    (r"(?:demarre|allume|execute|mets? moi|sors moi)(?: l'appli(?:cation)?)? (.+)", "ouvre {0}"),
++    (r"(?:arrete|quitte|ferme moi|vire) (?:l'appli(?:cation)? )?(?!luxion)(.+)", "ferme {0}"),
++    # --- Luxion lui-même
++    (r"(?:ramene toi|approche(?: toi)?|viens (?:la|me voir|par la)|rapplique)", "viens"),
++    (r"(?:bouge|pousse toi|degage|va ailleurs|tu me genes)(?: de la)?", "va à gauche"),
++    (r"(?:arrete de bouger|reste (?:la|tranquille)|stop la balade)", "reste"),
++    (r"(?:va te promener|fais un tour|promene toi un peu)", "balade"),
++    (r"(?:va dormir|repose toi|laisse moi(?: tranquille)?|bonne nuit)", "dors"),
++    (r"(?:comment (?:tu marches|ca marche)|qu'est ce que je peux (?:te )?dire|besoin d'aide|aide moi)", "aide"),
++]
++COMPILED = [re.compile(pattern) for pattern, _ in RULES]
++NEGATION = re.compile(r"\b(?:ne|pas|jamais)\b|\bn'")
++
++CHAT = (
++    (r"(?:salut|bonjour|coucou|bonsoir|hello|yo)(?: toi| a toi)?",
++     ("Salut ! Qu'est-ce que je fais pour toi ?", "Coucou ! Je suis là.")),
++    (r"(?:merci|super|genial|parfait|bravo|nickel|top)(?: .*)?", ("Avec plaisir.", "Quand tu veux.")),
++    (r"(?:(?:salut |coucou )?(?:comment )?(?:ca va|tu vas bien|vas tu)(?: bien)?)",
++     ("Ça va bien, merci. Et toi ?",)),
++    (r"(?:qui es tu|t'es qui|tu es qui|comment tu t'appelles)",
++     ("Je suis Luxion, ton compagnon de bureau.",)),
++)
++
++
++def interpret(text: str):
++    """L'ordre que tu voulais sans doute donner, sinon None."""
++    text = trim(text)
++    plain = fold(text)
++    negative = NEGATION.search(plain)
++    for index, regex in enumerate(COMPILED):
++        if negative and index >= NEGATIVE_RULES:
++            return None  # « n'ouvre pas chrome » ne doit rien ouvrir
++        match = regex.fullmatch(plain)
++        if match:
++            # reprend tes mots d'origine (accents, majuscules)
++            words = [text[slice(*match.span(i))] if match[i] else ""
++                     for i in range(1, regex.groups + 1)]
++            command = RULES[index][1].format(*words)
++            return " ".join(command.split()).removesuffix(" à")
++    return None
++
++
++def chat(text: str):
++    """Réponses pour « salut », « merci »… sinon None."""
++    plain = fold(trim(text)) or fold(text.strip())
++    for pattern, answers in CHAT:
++        if re.fullmatch(pattern, plain):
++            return answers
++    return None
++
++
++TEACH = re.compile(r"^(?:quand|lorsque) je (?:te )?dis (.+?)[ ,]+(?:tu )?(?:fais|fait|lance|veux dire)[ ,]+(.+)$"
++                   r"|^apprends (?:que )?(.+?) veut dire (.+)$", re.I)
++
++
++def teaching(text: str):
++    """(ta phrase, l'ordre voulu) si tu es en train de lui apprendre quelque chose."""
++    match = TEACH.match(text.strip())
++    if not match:
++        return None
++    said, order = match[1] or match[3], match[2] or match[4]
++    return said.strip(' «»",'), order.strip(' «»",.')
++
++
++class Memory:
++    """Tes phrases à toi, gardées sur ce PC (data/appris.json)."""
++
++    def __init__(self, path=None):
++        self.path = path or DATA_DIR / "appris.json"
++        try:
++            self.items = json.loads(self.path.read_text(encoding="utf-8"))
++        except (OSError, ValueError):
++            self.items = {}
++
++    @staticmethod
++    def key(text: str) -> str:
++        return " ".join(re.sub(r"[^a-z0-9 ]", " ", fold(trim(text))).split())
++
++    def _save(self):
++        self.path.write_text(json.dumps(self.items, ensure_ascii=False, indent=1), encoding="utf-8")
++
++    def learn(self, said: str, order: str):
++        if self.key(said):
++            self.items[self.key(said)] = order
++            self._save()
++
++    def recall(self, text: str):
++        key = self.key(text)
++        if key in self.items:
++            return self.items[key]
++        # une petite différence d'écoute est tolérée, pas un autre sens
++        close = difflib.get_close_matches(key, self.items, n=1, cutoff=0.92)
++        return self.items[close[0]] if close else None
++
++    def clear(self):
++        self.items = {}
++        self._save()
+diff --git a/core/understand.py b/core/understand.py
+index 5ab2245..f491202 100644
+--- a/core/understand.py
++++ b/core/understand.py
+@@ -3,8 +3,9 @@ import re
+ from difflib import SequenceMatcher
+ 
+ from core.commands import parse
++from core.intent import interpret
+ 
+-FILLERS = re.compile(r"^(?:(?:euh|heu|hum|alors|bon|dis(?:[- ]moi)?|hey|hé|maintenant)\b[ ,]*)+"
++FILLERS = re.compile(r"^(?:(?:euh|heu|hum|alors|bon|dis(?=[ ,]+(?:tu|est|peux|luxion)\b)|hey|hé|maintenant)\b[ ,]*)+"
+                      r"|[ ,]+(?:s'il te pla[iî]t|stp|merci|euh)$|\b(?:euh|heu|hum)\b ?", re.I)
+ CHAIN = re.compile(r"[ ,]+(?:et puis|et ensuite|puis|ensuite|et)\s+", re.I)
+ 
+@@ -30,9 +31,34 @@ def polish(text: str) -> str:
+     return best if score >= 0.85 else text
+ 
+ 
+-def split(text: str) -> list:
++# Ordres sans risque ou qui demandent déjà leur propre accord
++ASK_FIRST = {"installer", "maj_luxion", "quitter", "sans_rappel", "taper"}
++
++
++def resolve(text: str, memory=None) -> str:
++    """Ta phrase -> l'ordre à exécuter (inchangée si rien n'est trouvé)."""
++    learned = memory.recall(text) if memory else None
++    if learned:
++        return learned
++    action = parse(text).action
++    # ces ordres très larges peuvent attraper une tournure qui veut dire autre chose :
++    # « écris dans mes notes… », « trouve … sur internet », « lance la musique »
++    wider = {"ouvrir": None, "taper": {"noter"}, "trouver": {"chercher"}}
++    if action == "inconnu" or action in wider:
++        guess = interpret(text)
++        if guess:
++            meant = parse(guess).action
++            allowed = wider.get(action)
++            if meant not in ("inconnu", action) and (allowed is None or meant in allowed):
++                return guess
++    return text
++
++
++def split(text: str, memory=None) -> list:
+     """« ouvre discord et monte le son » -> deux ordres, seulement s'ils sont tous sans risque."""
+     parts = [p for p in CHAIN.split(text) if p.strip()]
+-    if len(parts) > 1 and all(parse(p).action in SAFE for p in parts):
+-        return parts
+-    return [text]
++    if len(parts) > 1:
++        orders = [resolve(p, memory) for p in parts]
++        if all(parse(o).action in SAFE for o in orders):
++            return orders
++    return [resolve(text, memory)]
+diff --git a/services/ai.py b/services/ai.py
+new file mode 100644
+index 0000000..d005f5f
+--- /dev/null
++++ b/services/ai.py
+@@ -0,0 +1,57 @@
++"""IA locale facultative (Ollama) : traduit une phrase libre en ordre Luxion.
++
++Tout reste sur le PC. L'IA ne fait que proposer un texte ; Luxion le vérifie
++comme si tu l'avais écrit.
++"""
++import json
++import threading
++import urllib.request
++
++from PySide6.QtCore import QObject, Signal
++
++from core.aide import ENTRIES
++
++SERVER = "http://127.0.0.1:11434"
++
++
++def prompt() -> str:
++    orders = "\n".join(f"- {e.usage} : {e.description}" for e in ENTRIES)
++    return ("Tu traduis une phrase en français en UN ordre de la liste, en remplaçant les <...>.\n"
++            "Réponds en JSON : {\"ordre\": \"...\"}. Si aucun ordre ne correspond vraiment, "
++            "ou si la phrase dit de ne pas faire quelque chose, réponds {\"ordre\": \"\"}.\n"
++            "N'invente ni nom ni message.\nOrdres :\n" + orders)
++
++
++def _call(path: str, payload=None, timeout: float = 40) -> dict:
++    data = json.dumps(payload).encode() if payload else None
++    request = urllib.request.Request(SERVER + path, data, {"Content-Type": "application/json"})
++    # sans proxy : la demande ne doit pas quitter le PC
++    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
++    with opener.open(request, timeout=timeout) as answer:
++        return json.load(answer)
++
++
++def translate(text: str, model: str = "", call=_call) -> str:
++    """« » si l'IA est absente ou n'a pas trouvé."""
++    try:
++        model = model or call("/api/tags", timeout=2)["models"][0]["name"]
++        answer = call("/api/chat", {
++            "model": model, "stream": False, "format": "json", "options": {"temperature": 0},
++            "messages": [{"role": "system", "content": prompt()},
++                         {"role": "user", "content": text}]})
++        order = json.loads(answer["message"]["content"]).get("ordre", "")
++        return order.strip() if isinstance(order, str) and len(order) < 300 else ""
++    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
++        return ""
++
++
++class Assistant(QObject):
++    done = Signal(int, str, str)  # numéro, ta phrase, ordre proposé
++
++    def __init__(self, model: str = ""):
++        super().__init__()
++        self.model = model
++
++    def ask(self, number: int, text: str):
++        threading.Thread(target=lambda: self.done.emit(number, text, translate(text, self.model)),
++                         daemon=True).start()
+diff --git a/tests/test_intent.py b/tests/test_intent.py
+new file mode 100644
+index 0000000..ee53ab1
+--- /dev/null
++++ b/tests/test_intent.py
+@@ -0,0 +1,94 @@
++import tempfile
++import unittest
++from pathlib import Path
++
++from core.commands import parse
++from core.intent import Memory, chat, interpret, teaching
++from core.understand import polish, resolve, split
++from services.ai import translate
++
++SENTENCES = {
++    "plus_fort": ["tu peux mettre plus fort s'il te plaît", "on n'entend rien", "monte un peu le volume",
++                  "augmente le son"],
++    "moins_fort": ["c'est trop fort", "baisse un peu la musique", "mets moins fort"],
++    "muet": ["coupe la musique"],
++    "lecture": ["arrête la musique", "mets la vidéo en pause", "relance la chanson", "lance la musique"],
++    "suivant": ["change de musique", "passe la chanson"],
++    "heure": ["t'as l'heure ?", "est-ce que tu peux me dire l'heure", "donne-moi l'heure"],
++    "meteo": ["il va pleuvoir à Rouen ?", "fait-il froid aujourd'hui", "donne moi la météo"],
++    "etat": ["mon pc rame", "il me reste combien de batterie"],
++    "bilan": ["combien de temps j'ai passé sur mon pc"],
++    "capture": ["prends une photo de mon écran"],
++    "bureau": ["cache toutes les fenêtres"],
++    "eteindre": ["éteins tout"],
++    "rappel": ["fais-moi penser à sortir le chien dans 10 min", "préviens-moi à 18h de partir",
++               "n'oublie pas de me réveiller dans 20 minutes"],
++    "noter": ["n'oublie pas que j'ai rendez-vous mardi", "écris dans mes notes acheter du pain"],
++    "discord_message": ["dis à Paul que j'arrive", "préviens Marie que je suis en retard"],
++    "discord_aller": ["je veux parler à Paul", "ouvre la discussion avec Marie"],
++    "discord_micro": ["mute-moi", "je veux plus qu'on m'entende"],
++    "chercher": ["c'est quoi un trou noir", "je voudrais savoir la hauteur de la tour Eiffel",
++                 "trouve des recettes de crêpes sur internet"],
++    "ouvrir": ["va sur youtube", "j'ai envie de jouer à Minecraft", "démarre steam"],
++    "fermer": ["arrête chrome"],
++    "trouver": ["j'ai perdu mon fichier facture"],
++    "venir": ["ramène-toi"], "aller": ["pousse-toi"], "rester": ["bouge pas"],
++    "dormir": ["laisse-moi tranquille"], "repeter": ["qu'est-ce que tu as dit"],
++}
++
++
++class Intent(unittest.TestCase):
++    def test_natural_sentences(self):
++        for action, sentences in SENTENCES.items():
++            for sentence in sentences:
++                with self.subTest(sentence):
++                    self.assertEqual(parse(resolve(polish(sentence))).action, action)
++
++    def test_your_words_are_kept(self):
++        self.assertEqual(interpret("dis à Paul que J'arrive à côté"), "envoie à Paul que J'arrive à côté")
++        self.assertEqual(interpret("il va pleuvoir à Évreux"), "météo à Évreux")
++
++    def test_does_not_act_when_it_should_not(self):
++        for sentence in ("n'ouvre pas chrome", "ne coupe pas le son", "surtout n'éteins pas le pc",
++                         "je ne veux pas que tu montes le son", "il fait rien ce truc",
++                         "j'ai mangé une pomme"):
++            with self.subTest(sentence):
++                self.assertEqual(parse(resolve(polish(sentence))).action, "inconnu")
++
++    def test_exact_orders_unchanged(self):
++        for sentence in ("ouvre chrome", "monte le son", "ferme-toi", "note acheter du pain"):
++            self.assertEqual(resolve(sentence), sentence)
++
++    def test_chain(self):
++        orders = split("démarre discord et mets plus fort")
++        self.assertEqual([parse(o).action for o in orders], ["ouvrir", "plus_fort"])
++
++    def test_learning(self):
++        self.assertEqual(teaching("quand je dis mode nuit, fais baisse le son"),
++                         ("mode nuit", "baisse le son"))
++        path = Path(tempfile.mkdtemp()) / "a.json"
++        Memory(path).learn("mode nuit", "baisse le son")
++        memory = Memory(path)
++        self.assertEqual(resolve("mode nuit s'il te plaît", memory), "baisse le son")
++        self.assertIsNone(memory.recall("mode jour"))
++
++    def test_chat(self):
++        self.assertTrue(chat("salut Luxion"))
++        self.assertTrue(chat("merci"))
++        self.assertIsNone(chat("ouvre chrome"))
++
++    def test_ai(self):
++        def fake(path, payload=None, timeout=0):
++            if path == "/api/tags":
++                return {"models": [{"name": "m"}]}
++            return {"message": {"content": '{"ordre": "monte le son"}'}}
++
++        def absent(*a, **k):
++            raise OSError
++
++        self.assertEqual(translate("x", call=fake), "monte le son")
++        self.assertEqual(translate("x", call=absent), "")
++
++
++if __name__ == "__main__":
++    unittest.main()
+-- 
+2.43.0
+

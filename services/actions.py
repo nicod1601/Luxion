@@ -20,7 +20,8 @@ def open_target(name: str) -> str:
             and ":" not in key:
         webbrowser.open("https://" + key)
         return f"J'ouvre {key}."
-    return "Je ne connais pas. Applis : " + ", ".join(APPS)
+    return (f"Je ne trouve pas « {key} ». Dis « actualise mes applications », "
+            "ou ajoute-la depuis l'icône près de l'horloge.")
 
 
 def search(text: str) -> str:

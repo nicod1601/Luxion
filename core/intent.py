@@ -35,7 +35,9 @@ VERBS = {"mettre": "mets", "monter": "monte", "augmenter": "augmente", "baisser"
          "couper": "coupe", "ouvrir": "ouvre", "lancer": "lance", "fermer": "ferme", "dire": "dis",
          "donner": "donne", "eteindre": "éteins", "redemarrer": "redémarre", "envoyer": "envoie",
          "prendre": "prends", "faire": "fais", "verrouiller": "verrouille", "arreter": "arrête",
-         "demarrer": "démarre", "chercher": "cherche", "trouver": "trouve", "prevenir": "préviens"}
+         "demarrer": "démarre", "chercher": "cherche", "trouver": "trouve", "prevenir": "préviens",
+         "formater": "formate", "enregistrer": "enregistre", "expliquer": "explique",
+         "commenter": "commente", "executer": "exécute", "actualiser": "actualise"}
 
 
 def trim(text: str) -> str:

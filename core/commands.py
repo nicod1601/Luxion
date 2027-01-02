@@ -94,6 +94,33 @@ PATTERNS = [
 ]
 
 
+# Ordres testés avant tout le reste : « cherche dans le projet » n'est pas une recherche
+# Google, « passe à la voix locale » n'est pas un changement de fenêtre.
+EDITOR = r"(?:vs ?code|visual studio code|code)"
+FIRST = [
+    (r"^(?:mes |liste (?:mes )?)projets(?: (?:vs ?code|de code))?$", "vs_projets"),
+    (rf"^(?:ouvre|lance)(?:[- ]moi)? (?:le |mon )?projet (.+?)(?: (?:dans|sur|avec) {EDITOR})?$", "vs_ouvrir"),
+    (r"^(?:enregistre|sauvegarde) tout(?:es les modifications| les fichiers)?$", "vs_enregistrer"),
+    (r"^formate (?:le |mon |ce )?(?:code|fichier|document)$", "vs_formater"),
+    (rf"^(?:affiche|montre|cache|masque) (?:le )?terminal(?: (?:de |dans )?{EDITOR})?$"
+     rf"|^ouvre (?:le )?terminal (?:de |dans ){EDITOR}$", "vs_terminal"),
+    (r"^(?:(?:démarre|lance) le débogage|exécute (?:le |mon |ce )?(?:code|programme))$", "vs_executer"),
+    (r"^commente (?:la sélection|la ligne|ça|le code|ce code)$", "vs_commenter"),
+    (r"^décommente(?: (?:la sélection|la ligne|ça|le code|ce code))?$", "vs_decommenter"),
+    (r"^nouveau fichier$", "vs_nouveau"),
+    (r"^ferme (?:l'onglet|le fichier)$", "vs_fermer_onglet"),
+    (r"^(?:cherche|recherche) dans (?:le |mon )?(?:projet|code) (.+)$", "vs_chercher"),
+    (rf"^(?:ouvre|va (?:au|dans le)) (?:le )?fichier (.+?) (?:dans|sur) {EDITOR}$|^va au fichier (.+)$", "vs_fichier"),
+    (r"^va (?:à|a) la ligne (.+)$", "vs_ligne"),
+    (r"^(?:(?:état|statut) (?:du )?git|git status)$", "vs_git"),
+    (r"^(?:commit|commite|enregistre (?:sur|dans) git)(?: ?: ?| )(.+)$", "vs_commit"),
+    (r"^explique(?:[- ]moi)? (?:ce code|cette erreur|la sélection|le code sélectionné)$", "vs_expliquer"),
+    (r"^(?:cherche|recherche) (?:cette erreur|l'erreur sélectionnée)(?: sur (?:google|internet))?$", "vs_erreur"),
+    (r"^(?:actualise|rafraîchis|recharge|scanne|analyse) (?:mes |les |la liste des )?appli(?:s|cations)?$", "actualiser_applis"),
+    (r"^(?:(?:mets?|utilise|prends)(?:[- ]toi)? (?:la |ta )?|passe (?:à|a|sur|en) (?:la )?)?voix (naturelle|locale|(?:de )?windows)$", "voix"),
+    (r"^(?:quelle est ta voix|quelle voix (?:utilises[- ]tu|tu utilises))\s*\??$", "quelle_voix"),
+]
+
 # « cherche », « fais-moi une recherche », « google »…
 SEARCH = re.compile(
     r"^(?:(?P<nom>(?:(?:fais|fait|faire|fasses|lances?|lancer)(?:[- ]moi)? )?(?:une )?recherche)"
@@ -121,6 +148,10 @@ def parse(text: str) -> Command:
     text = re.sub(r" (?:s'il te pla[iî]t|stp)$", "", text, flags=re.I)
     if START.match(text):
         return Command("rappel", text)
+    for pattern, action in FIRST:
+        match = re.match(pattern, text, re.IGNORECASE)
+        if match:
+            return Command(action, "|".join(g for g in match.groups() if g))
     query = parse_search(text)
     if query is not None:
         return Command("chercher", query)
