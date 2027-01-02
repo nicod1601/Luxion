@@ -88,6 +88,17 @@ Discord trop rapide pour ton PC ? Mets `"lenteur_discord": 1.5` dans `config.jso
 « Failed to create a model » : Luxion répare le modèle vocal seul (connexion nécessaire) et
 contourne les chemins avec accents. Le modèle réparé est rangé dans `%LOCALAPPDATA%\Luxion`.
 
+## Parle naturellement
+« tu peux mettre plus fort », « il va pleuvoir à Rouen ? », « dis à Paul que j'arrive »,
+« fais-moi penser à sortir le chien dans 10 min », « c'est quoi un trou noir ».
+
+Une phrase à toi ? `quand je dis mode nuit, fais baisse le son` (gardé dans `data/appris.json`).
+
+### IA locale (facultative, gratuite)
+Pour les phrases vraiment libres, installe [Ollama](https://ollama.com) puis, dans un terminal,
+`ollama pull qwen2.5:3b` (environ 2 Go). Luxion l'utilise tout seul, sans rien envoyer sur internet.
+Ce qu'elle propose est confirmé avant toute action qui compte. `"ia": false` pour la couper.
+
 ## Nouveautés
 - `météo à Rouen` (seul le nom de la ville est envoyé, à Open-Meteo).
 - `combien font 12 fois 7`, `quelle heure est-il`, `minuteur 5 minutes`.

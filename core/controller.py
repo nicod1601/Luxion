@@ -13,12 +13,14 @@ from PySide6.QtGui import QCursor, QGuiApplication
 from core.aide import suggest
 from core.commands import parse
 from core.config import DATA_DIR, ROOT
+from core.intent import Memory, chat, teaching
 from core.speech import (SLEEP, STOP, clean, find_wake, normalize, speakable, strip_punctuation,
                          words_to_digits)
-from core.understand import SAFE, polish, split
+from core.understand import ASK_FIRST, SAFE, polish, resolve, split
 from services import (actions, apps, autostart, calc, files, media, power, reminders, selfupdate,
                       updates, windows)
 from services.activity import ActivityTracker
+from services.ai import Assistant
 from services.contacts import Contacts, parse_target
 from services.discord import Discord
 from services.notes import Notes
@@ -63,6 +65,10 @@ class Controller:
         self.panel.set_apps(self.apps)
         self.speaker = Speaker(config["voix"], float(config["debit"]))
         self.last_said = ""
+        self.memory = Memory()
+        self.assistant = Assistant(config["ia_modele"])
+        self.assistant.done.connect(self.ai_answer)
+        self.order_number = 0  # une réponse de l'IA arrivée trop tard est ignorée
         self.discord = Discord(float(config["lenteur_discord"]))
         self.discord.done.connect(self.discord_done)
         self.discord.step.connect(self.show_step)
@@ -257,11 +263,76 @@ class Controller:
             # une réponse attendue (recherche, confirmation) est gardée telle quelle
             if (time.monotonic() >= self.search_until and not self.cleanup.isVisible()
                     and not self.confirm.isVisible()):
-                text = polish(text)
-                for part in split(text):
-                    self.execute(part)
+                self.understand(text)
             else:
                 self.execute(text)
+
+    # --- compréhension
+    def understand(self, text: str):
+        self.order_number += 1
+        lesson = teaching(text)
+        if lesson:
+            self.learn_phrase(*lesson)
+            return
+        learned = self.memory.recall(text)
+        if not learned:
+            answers = chat(text)
+            if answers:
+                self.robot.feel("content")
+                self.say(random.choice(answers))
+                return
+        text = text if learned else polish(text)
+        parts = split(text, self.memory)
+        for part in parts:
+            if len(parts) == 1 and part != text:
+                self.run_guess(part, learned=bool(learned))
+            else:
+                self.execute(part)
+
+    def run_guess(self, order: str, learned: bool = False, said: str = ""):
+        """Exécute un ordre deviné ; ce qui est délicat est d'abord confirmé."""
+        self.panel.add_line(self.config["nom"], f"(compris : {order})")
+
+        def go():
+            if said:
+                self.memory.learn(said, order)  # tu as dit oui : retenu
+            self.execute(order)
+
+        if not learned and parse(order).action in ASK_FIRST:
+            self.ask("Tu voulais dire ça ?", order, go)
+            self.say(f"Tu veux dire « {order} » ?")
+        else:
+            self.execute(order)
+
+    def learn_phrase(self, said: str, order: str):
+        order = resolve(order)
+        if parse(order).action == "inconnu" or teaching(order):
+            self.say(f"Je ne sais pas faire « {order} ». Donne-moi un ordre de l'aide.")
+            return
+        self.memory.learn(said, order)
+        self.robot.feel("content")
+        self.say(f"Compris : « {said} » voudra dire « {order} ».")
+
+    def ai_answer(self, number: int, said: str, order: str):
+        if number != self.order_number or self.asleep:
+            return
+        self.rest()
+        if not order or parse(order).action == "inconnu" or teaching(order):
+            self.not_understood(said)
+            return
+        # l'IA peut se tromper : tout ce qui n'est pas anodin est confirmé
+        if parse(order).action in SAFE:
+            self.run_guess(order)
+        else:
+            self.ask("Tu voulais dire ça ?", order,
+                     lambda: (self.memory.learn(said, order), self.execute(order)))
+            self.say(f"Tu veux dire « {order} » ?")
+
+    def not_understood(self, text: str):
+        self.robot.feel("triste")
+        entry = suggest(text)
+        hint = f" Essaie : « {entry.usage} »." if entry else ""
+        self.say(f"Je n'ai pas compris.{hint} Tu peux m'apprendre : « quand je dis …, fais … ».")
 
     def is_for_me(self, text: str) -> bool:
         """Décide si la seconde écoute vaut la peine (appelé par le fil audio)."""
@@ -729,6 +800,10 @@ class Controller:
                 ctypes.windll.user32.LockWorkStation()
             except (AttributeError, OSError):
                 self.say("Impossible de verrouiller.")
+        elif cmd.action == "oublier":
+            self.ask("Oublier tes phrases ?", f"{len(self.memory.items)} phrase(s) apprise(s).",
+                     self.memory.clear)
+            self.say("J'oublie tout ce que tu m'as appris ? Dis oui ou non.")
         elif cmd.action == "test_micro":
             self.open_panel()
             self.panel.show_mic_test()
@@ -843,9 +918,8 @@ class Controller:
             self.say(actions.system_status())
         elif cmd.action == "quitter":
             self.app.quit()
+        elif self.config["ia"]:
+            self.robot.set_state("pense")
+            self.assistant.ask(self.order_number, cmd.arg)
         else:
-            entry = suggest(cmd.arg)
-            if entry:
-                self.say(f"Je n'ai pas compris. Essaie : « {entry.usage} ».")
-            else:
-                self.say("Je n'ai pas compris. Écris « aide » pour voir mes ordres.")
+            self.not_understood(cmd.arg)
