@@ -2,9 +2,9 @@
 import urllib.request
 from pathlib import Path
 
-from services.speech_model import MODEL_DIR, complete, download
+from services.speech_model import download, found
 
-if not complete(MODEL_DIR):
+if not found():
     print("Telechargement du modele vocal...")
     download()
 
